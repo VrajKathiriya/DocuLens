@@ -1,7 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from 'react';
+import {
+  deleteDocument,
   fetchDocuments,
   uploadDocument,
   type DocumentSummaryDto,
@@ -10,7 +18,20 @@ import {
 interface DocumentLibraryProps {
   getAccessToken: () => Promise<string | null>;
   onDocumentsChange?: (docs: DocumentSummaryDto[]) => void;
+  onDocumentDeleted?: (documentId: string) => void;
 }
+
+type PendingUploadPrompt =
+  | {
+      kind: 'same_title';
+      file: File;
+      existingDoc: DocumentSummaryDto;
+    }
+  | {
+      kind: 'same_hash';
+      file: File;
+      existingDoc: DocumentSummaryDto;
+    };
 
 const MAX_CLIENT_BYTES = 20 * 1024 * 1024;
 
@@ -20,16 +41,38 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+async function computeFileSha256(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  const hashBuffer = await window.crypto.subtle.digest('SHA-256', buffer);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 export function DocumentLibrary({
   getAccessToken,
   onDocumentsChange,
+  onDocumentDeleted,
 }: DocumentLibraryProps) {
   const [documents, setDocuments] = useState<DocumentSummaryDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pendingPrompt, setPendingPrompt] = useState<PendingUploadPrompt | null>(
+    null
+  );
+  const [replaceTarget, setReplaceTarget] = useState<DocumentSummaryDto | null>(
+    null
+  );
+  const [deleteTarget, setDeleteTarget] = useState<DocumentSummaryDto | null>(
+    null
+  );
+  const [deleting, setDeleting] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadDocuments = useCallback(async () => {
     const token = await getAccessToken();
@@ -56,7 +99,6 @@ export function DocumentLibrary({
     };
   }, [loadDocuments]);
 
-  // Poll every 1.5s while any document is still processing
   const hasProcessing = documents.some(
     (doc) => doc.latestVersion?.status === 'processing'
   );
@@ -69,8 +111,45 @@ export function DocumentLibrary({
     return () => clearInterval(interval);
   }, [hasProcessing, loadDocuments]);
 
-  async function handleFileUpload(file: File) {
+  async function executeUpload(
+    file: File,
+    options: {
+      mode: 'create' | 'replace' | 'keep_separate';
+      replaceDocumentId?: string;
+    }
+  ) {
     setError(null);
+    setNotice(null);
+
+    const token = await getAccessToken();
+    if (!token) {
+      setError('Your session expired. Please sign in again.');
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const res = await uploadDocument(token, file, options);
+      if (res.skipped && res.message) {
+        setNotice(res.message);
+      }
+      setDocuments((prev) => {
+        const next = [res.document, ...prev.filter((d) => d.id !== res.document.id)];
+        onDocumentsChange?.(next);
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PDF upload failed.');
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      if (replaceInputRef.current) replaceInputRef.current.value = '';
+    }
+  }
+
+  async function handleSelectedFile(file: File, explicitReplaceDoc?: DocumentSummaryDto) {
+    setError(null);
+    setNotice(null);
 
     if (file.size === 0) {
       setError('Selected file is empty.');
@@ -81,34 +160,64 @@ export function DocumentLibrary({
       return;
     }
 
-    const token = await getAccessToken();
-    if (!token) {
-      setError('Your session expired. Please sign in again.');
+    if (explicitReplaceDoc) {
+      await executeUpload(file, {
+        mode: 'replace',
+        replaceDocumentId: explicitReplaceDoc.id,
+      });
       return;
     }
 
-    setUploading(true);
-    try {
-      const created = await uploadDocument(token, file);
-      setDocuments((prev) => {
-        const next = [created, ...prev.filter((d) => d.id !== created.id)];
-        onDocumentsChange?.(next);
-        return next;
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'PDF upload failed.');
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
+    const fileHash = await computeFileSha256(file);
+    const normalizedName = file.name.trim().toLowerCase();
+
+    const sameTitleDoc = documents.find(
+      (d) => d.title.trim().toLowerCase() === normalizedName
+    );
+    if (sameTitleDoc) {
+      if (sameTitleDoc.activeVersion?.fileHash === fileHash) {
+        setNotice(
+          `Skipped upload: "${sameTitleDoc.title}" (v${sameTitleDoc.activeVersion.versionNo}) already has identical content.`
+        );
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        return;
       }
+      setPendingPrompt({
+        kind: 'same_title',
+        file,
+        existingDoc: sameTitleDoc,
+      });
+      return;
     }
+
+    const sameHashDoc = documents.find(
+      (d) => d.activeVersion?.fileHash === fileHash
+    );
+    if (sameHashDoc) {
+      setPendingPrompt({
+        kind: 'same_hash',
+        file,
+        existingDoc: sameHashDoc,
+      });
+      return;
+    }
+
+    await executeUpload(file, { mode: 'create' });
   }
 
   function handleInputChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (file) {
-      void handleFileUpload(file);
+      void handleSelectedFile(file);
+    }
+  }
+
+  function handleReplaceInputChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    const target = replaceTarget;
+    setReplaceTarget(null);
+    if (file && target) {
+      void handleSelectedFile(file, target);
     }
   }
 
@@ -117,7 +226,38 @@ export function DocumentLibrary({
     setDragActive(false);
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      void handleFileUpload(file);
+      void handleSelectedFile(file);
+    }
+  }
+
+  async function confirmHardDelete() {
+    if (!deleteTarget || deleting) return;
+    setError(null);
+    setNotice(null);
+
+    const token = await getAccessToken();
+    if (!token) {
+      setError('Your session expired. Please sign in again.');
+      return;
+    }
+
+    setDeleting(true);
+    try {
+      const result = await deleteDocument(token, deleteTarget.id);
+      setDocuments((prev) => {
+        const next = prev.filter((d) => d.id !== deleteTarget.id);
+        onDocumentsChange?.(next);
+        return next;
+      });
+      onDocumentDeleted?.(deleteTarget.id);
+      setNotice(
+        `Permanently deleted "${deleteTarget.title}" (${result.deletedMessagesCount} citing message(s) removed).`
+      );
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delete failed.');
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -129,13 +269,23 @@ export function DocumentLibrary({
             Your Documents
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Private PDFs indexed with layout-aware tables &amp; hybrid vectors.
+            Private PDFs with atomic versioning and hard delete.
           </p>
         </div>
         <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
           {documents.length} / 20
         </span>
       </div>
+
+      {/* Hidden input for explicit "Replace" button per document */}
+      <input
+        ref={replaceInputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        onChange={handleReplaceInputChange}
+        disabled={uploading}
+        className="hidden"
+      />
 
       {/* Upload Dropzone */}
       <div
@@ -175,6 +325,12 @@ export function DocumentLibrary({
           {uploading ? 'Uploading...' : 'Choose PDF file'}
         </label>
       </div>
+
+      {notice && (
+        <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+          {notice}
+        </div>
+      )}
 
       {error && (
         <div
@@ -249,11 +405,162 @@ export function DocumentLibrary({
                     Active searchable version: v{active.versionNo}
                   </p>
                 )}
+
+                <div className="mt-2.5 flex items-center justify-end gap-2 border-t border-slate-100 pt-2">
+                  <button
+                    type="button"
+                    disabled={uploading || status === 'processing'}
+                    onClick={() => {
+                      setReplaceTarget(doc);
+                      replaceInputRef.current?.click();
+                    }}
+                    className="rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Upload new version
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => setDeleteTarget(doc)}
+                    className="rounded border border-red-200 px-2 py-1 text-[11px] font-medium text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             );
           })
         )}
       </div>
+
+      {/* Duplicate Filename / Identical Hash Prompt Modal */}
+      {pendingPrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">
+              {pendingPrompt.kind === 'same_title'
+                ? 'Document with this name already exists'
+                : 'Duplicate document content detected'}
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              {pendingPrompt.kind === 'same_title' ? (
+                <>
+                  You already have <strong>{pendingPrompt.existingDoc.title}</strong>{' '}
+                  (currently v{pendingPrompt.existingDoc.latestVersion?.versionNo ?? 1}).
+                  Do you want to replace it as a new version (old version stays active
+                  until the new one succeeds, then old chunks &amp; files are deleted)
+                  or keep both as separate documents?
+                </>
+              ) : (
+                <>
+                  This file&apos;s SHA-256 content is identical to your existing active
+                  document <strong>{pendingPrompt.existingDoc.title}</strong> (v
+                  {pendingPrompt.existingDoc.activeVersion?.versionNo ?? 1}). Do you
+                  still want to upload it as a separate document?
+                </>
+              )}
+            </p>
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingPrompt(null);
+                  if (fileInputRef.current) fileInputRef.current.value = '';
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+
+              {pendingPrompt.kind === 'same_title' && (
+                <button
+                  type="button"
+                  disabled={
+                    pendingPrompt.existingDoc.latestVersion?.status === 'processing'
+                  }
+                  onClick={() => {
+                    const p = pendingPrompt;
+                    setPendingPrompt(null);
+                    void executeUpload(p.file, {
+                      mode: 'replace',
+                      replaceDocumentId: p.existingDoc.id,
+                    });
+                  }}
+                  className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  Replace as v
+                  {(pendingPrompt.existingDoc.latestVersion?.versionNo ?? 1) + 1}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const p = pendingPrompt;
+                  setPendingPrompt(null);
+                  void executeUpload(p.file, { mode: 'keep_separate' });
+                }}
+                className="rounded-lg border border-slate-900 px-3 py-1.5 text-xs font-medium text-slate-900 hover:bg-slate-50"
+              >
+                Keep as separate document
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hard Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">
+              Permanently delete document?
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              Deleting <strong>{deleteTarget.title}</strong> will permanently remove:
+            </p>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-600">
+              <li>All stored PDF version file(s) from private storage</li>
+              <li>All extracted chunks and 384-d vector embeddings</li>
+              <li>
+                All assistant messages citing this document and their paired user
+                questions
+              </li>
+            </ul>
+            <p className="mt-2 text-xs font-medium text-red-700">
+              This action cannot be undone.
+            </p>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmHardDelete()}
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deleting ? 'Deleting...' : 'Delete permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -29,6 +29,7 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
   });
   const [documents, setDocuments] = useState<DocumentSummaryDto[]>([]);
   const [readyDocCount, setReadyDocCount] = useState<number>(0);
+  const [chatRefreshTrigger, setChatRefreshTrigger] = useState<number>(0);
   const [signingOut, setSigningOut] = useState(false);
 
   const getAccessToken = useCallback(async (): Promise<string | null> => {
@@ -43,6 +44,10 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
   const handleDocumentsChange = useCallback((docs: DocumentSummaryDto[]) => {
     setDocuments(docs);
     setReadyDocCount(docs.filter((d) => Boolean(d.activeVersion)).length);
+  }, []);
+
+  const handleDocumentDeleted = useCallback(() => {
+    setChatRefreshTrigger((n) => n + 1);
   }, []);
 
   useEffect(() => {
@@ -172,6 +177,7 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
             <DocumentLibrary
               getAccessToken={getAccessToken}
               onDocumentsChange={handleDocumentsChange}
+              onDocumentDeleted={handleDocumentDeleted}
             />
           </div>
 
@@ -179,6 +185,7 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
             <ChatWorkspace
               documents={documents}
               getAccessToken={getAccessToken}
+              refreshTrigger={chatRefreshTrigger}
             />
           </div>
         </div>

@@ -16,6 +16,7 @@ import { SourceInspectorModal } from '@/components/SourceInspectorModal';
 interface ChatWorkspaceProps {
   documents: DocumentSummaryDto[];
   getAccessToken: () => Promise<string | null>;
+  refreshTrigger?: number;
 }
 
 function formatPages(start: number, end: number): string {
@@ -25,6 +26,7 @@ function formatPages(start: number, end: number): string {
 export function ChatWorkspace({
   documents,
   getAccessToken,
+  refreshTrigger = 0,
 }: ChatWorkspaceProps) {
   const readyDocuments = documents.filter((d) => Boolean(d.activeVersion));
 
@@ -38,6 +40,8 @@ export function ChatWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [inspectedCitation, setInspectedCitation] = useState<CitationDto | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const activeConversationIdRef = useRef(activeConversationId);
+  activeConversationIdRef.current = activeConversationId;
 
   const loadConversationList = useCallback(async () => {
     const token = await getAccessToken();
@@ -47,8 +51,28 @@ export function ChatWorkspace({
   }, [getAccessToken]);
 
   useEffect(() => {
-    void loadConversationList().catch(() => undefined);
-  }, [loadConversationList]);
+    let active = true;
+    loadConversationList()
+      .then(async () => {
+        const currentId = activeConversationIdRef.current;
+        if (!active || !currentId) return;
+        const token = await getAccessToken();
+        if (!token) return;
+        try {
+          const detail = await fetchConversationDetail(token, currentId);
+          if (active) setMessages(detail.messages);
+        } catch {
+          if (active) {
+            setActiveConversationId('');
+            setMessages([]);
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [loadConversationList, refreshTrigger, getAccessToken]);
 
   useEffect(() => {
     if (selectedDocId && !readyDocuments.some((d) => d.id === selectedDocId)) {

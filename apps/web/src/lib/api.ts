@@ -172,14 +172,38 @@ export async function fetchDocuments(
   return payload.documents ?? [];
 }
 
+export interface UploadDocumentResult {
+  document: DocumentSummaryDto;
+  skipped: boolean;
+  message?: string;
+}
+
+export interface DeleteDocumentResult {
+  deleted: boolean;
+  documentId: string;
+  deletedFilesCount: number;
+  deletedMessagesCount: number;
+}
+
 /**
  * Uploads a PDF to Express for private storage and background RAG ingestion.
+ * Supports replacing an existing document as a new version or keeping separate.
  */
 export async function uploadDocument(
   accessToken: string,
-  file: File
-): Promise<DocumentSummaryDto> {
+  file: File,
+  options: {
+    mode?: 'create' | 'replace' | 'keep_separate';
+    replaceDocumentId?: string;
+  } = {}
+): Promise<UploadDocumentResult> {
   const form = new FormData();
+  if (options.mode) {
+    form.append('mode', options.mode);
+  }
+  if (options.replaceDocumentId) {
+    form.append('replaceDocumentId', options.replaceDocumentId);
+  }
   form.append('file', file);
 
   const res = await fetch(`${getApiBaseUrl()}/api/documents`, {
@@ -192,12 +216,42 @@ export async function uploadDocument(
 
   const payload = (await res.json()) as {
     document?: DocumentSummaryDto;
+    skipped?: boolean;
+    message?: string;
     error?: string;
   };
   if (!res.ok || !payload.document) {
     throw new Error(payload.error || `Upload failed (${res.status})`);
   }
-  return payload.document;
+  return {
+    document: payload.document,
+    skipped: Boolean(payload.skipped),
+    message: payload.message,
+  };
+}
+
+/**
+ * Permanently hard-deletes a document, all its versions/chunks/embeddings,
+ * private storage files, and any chat messages citing it.
+ */
+export async function deleteDocument(
+  accessToken: string,
+  documentId: string
+): Promise<DeleteDocumentResult> {
+  const res = await fetch(
+    `${getApiBaseUrl()}/api/documents/${encodeURIComponent(documentId)}`,
+    {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    }
+  );
+  const payload = (await res.json()) as DeleteDocumentResult & { error?: string };
+  if (!res.ok) {
+    throw new Error(payload.error || `Delete failed (${res.status})`);
+  }
+  return payload;
 }
 
 /**
