@@ -224,6 +224,19 @@ export async function runIngestionJob(
       .eq('user_id', job.userId)
       .eq('version_id', job.versionId);
 
+    const { data: stillExists } = await admin
+      .from('document_versions')
+      .select('id')
+      .eq('id', job.versionId)
+      .eq('user_id', job.userId)
+      .maybeSingle();
+
+    if (!stillExists) {
+      // Document/version was deleted while queued/running; clean up the storage object too
+      await admin.storage.from('documents').remove([job.storagePath]);
+      return;
+    }
+
     await admin
       .from('document_versions')
       .update({

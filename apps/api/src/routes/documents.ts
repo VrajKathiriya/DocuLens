@@ -10,6 +10,7 @@ import {
   inspectPdfMetadata,
   sanitizeDocumentTitle,
 } from '../ingestion/validatePdf.js';
+import { createServiceRoleClient, type TypedSupabaseClient } from '../lib/supabase.js';
 import type { AuthenticatedRequest } from '../middleware/auth.js';
 
 export type UiDocumentStatus = 'processing' | 'ready' | 'failed';
@@ -49,6 +50,7 @@ interface DbVersionRow {
   id: string;
   document_id: string;
   version_no: number;
+  storage_path?: string;
   file_hash: string;
   file_size_bytes: number;
   status: 'processing' | 'active' | 'superseded' | 'failed';
@@ -58,6 +60,13 @@ interface DbVersionRow {
 }
 
 const uuidSchema = z.string().uuid();
+const uploadBodySchema = z.object({
+  mode: z.enum(['create', 'replace', 'keep_separate']).optional().default('create'),
+  replaceDocumentId: z.string().uuid().optional(),
+});
+
+const VERSION_SELECT_COLUMNS =
+  'id, document_id, version_no, file_hash, file_size_bytes, status, page_count, error, created_at';
 
 function mapStatus(raw: DbVersionRow['status']): UiDocumentStatus {
   if (raw === 'active' || raw === 'superseded') return 'ready';
@@ -89,8 +98,6 @@ function toDocumentSummary(
     : null;
   const activeVersion = activeRow ? toVersionDto(activeRow) : null;
 
-  // Prefer latest status when processing or when no active version exists;
-  // if a replacement failed while an active version exists, surface latestVersion error too.
   const overallStatus: UiDocumentStatus =
     latest?.status ?? activeVersion?.status ?? 'processing';
 
@@ -106,8 +113,41 @@ function toDocumentSummary(
   };
 }
 
+async function fetchDocumentSummary(
+  supabase: TypedSupabaseClient,
+  documentId: string
+): Promise<DocumentSummaryDto | null> {
+  const { data: doc, error: docErr } = await supabase
+    .from('documents')
+    .select('id, title, current_version_id, created_at, updated_at')
+    .eq('id', documentId)
+    .maybeSingle();
+
+  if (docErr) {
+    throw new Error('Failed to fetch document.');
+  }
+  if (!doc) {
+    return null;
+  }
+
+  const { data: versions, error: verErr } = await supabase
+    .from('document_versions')
+    .select(VERSION_SELECT_COLUMNS)
+    .eq('document_id', doc.id);
+
+  if (verErr) {
+    throw new Error('Failed to fetch document versions.');
+  }
+
+  return toDocumentSummary(
+    doc as DbDocumentRow,
+    (versions ?? []) as DbVersionRow[]
+  );
+}
+
 /**
- * Documents router providing RLS-scoped listing, status polling, and PDF upload.
+ * Documents router providing RLS-scoped listing, polling, upload/version
+ * replacement, source inspection, and hard deletion.
  */
 export function createDocumentsRouter(
   config: AppConfig,
@@ -169,9 +209,7 @@ export function createDocumentsRouter(
 
     const { data: versions, error: verErr } = await auth.supabase
       .from('document_versions')
-      .select(
-        'id, document_id, version_no, file_hash, file_size_bytes, status, page_count, error, created_at'
-      )
+      .select(VERSION_SELECT_COLUMNS)
       .in(
         'document_id',
         docRows.map((d) => d.id)
@@ -206,39 +244,16 @@ export function createDocumentsRouter(
       return;
     }
 
-    const { data: doc, error: docErr } = await auth.supabase
-      .from('documents')
-      .select('id, title, current_version_id, created_at, updated_at')
-      .eq('id', idCheck.data)
-      .maybeSingle();
-
-    if (docErr) {
+    try {
+      const summary = await fetchDocumentSummary(auth.supabase, idCheck.data);
+      if (!summary) {
+        res.status(404).json({ error: 'Document not found.' });
+        return;
+      }
+      res.status(200).json({ document: summary });
+    } catch {
       res.status(500).json({ error: 'Failed to fetch document.' });
-      return;
     }
-    if (!doc) {
-      res.status(404).json({ error: 'Document not found.' });
-      return;
-    }
-
-    const { data: versions, error: verErr } = await auth.supabase
-      .from('document_versions')
-      .select(
-        'id, document_id, version_no, file_hash, file_size_bytes, status, page_count, error, created_at'
-      )
-      .eq('document_id', doc.id);
-
-    if (verErr) {
-      res.status(500).json({ error: 'Failed to fetch document versions.' });
-      return;
-    }
-
-    res.status(200).json({
-      document: toDocumentSummary(
-        doc as DbDocumentRow,
-        (versions ?? []) as DbVersionRow[]
-      ),
-    });
   });
 
   router.get('/documents/:id/source', async (req: AuthenticatedRequest, res: Response) => {
@@ -328,6 +343,18 @@ export function createDocumentsRouter(
         return;
       }
 
+      const bodyCheck = uploadBodySchema.safeParse(req.body ?? {});
+      if (!bodyCheck.success) {
+        res.status(400).json({ error: 'Invalid upload parameters.' });
+        return;
+      }
+      const { mode, replaceDocumentId } = bodyCheck.data;
+
+      if (mode === 'replace' && !replaceDocumentId) {
+        res.status(400).json({ error: 'replaceDocumentId is required when mode is replace.' });
+        return;
+      }
+
       // 1. Validate PDF signature, encryption, corruption, and page limit
       let pageCount: number;
       try {
@@ -349,7 +376,157 @@ export function createDocumentsRouter(
         return;
       }
 
-      // 2. Enforce per-user document and chunk caps
+      const title = sanitizeDocumentTitle(file.originalname);
+      const fileHash = computeSha256(file.buffer);
+
+      // 2. Replacement flow: create next version on existing owned document
+      if (mode === 'replace' && replaceDocumentId) {
+        const existingDoc = await fetchDocumentSummary(
+          auth.supabase,
+          replaceDocumentId
+        ).catch(() => null);
+        if (!existingDoc) {
+          res.status(404).json({ error: 'Target document to replace was not found.' });
+          return;
+        }
+
+        const { data: existingVersions, error: verListErr } = await auth.supabase
+          .from('document_versions')
+          .select('id, version_no, status, file_hash')
+          .eq('document_id', replaceDocumentId);
+
+        if (verListErr) {
+          res.status(500).json({ error: 'Failed to inspect document versions.' });
+          return;
+        }
+
+        const versionsList = existingVersions ?? [];
+        if (versionsList.some((v) => v.status === 'processing')) {
+          res.status(409).json({
+            error: 'A version of this document is currently processing. Wait for it to finish before replacing.',
+          });
+          return;
+        }
+
+        if (existingDoc.activeVersion?.fileHash === fileHash) {
+          res.status(200).json({
+            skipped: true,
+            reason: 'identical_reupload',
+            message: `This file is identical to the active version (v${existingDoc.activeVersion.versionNo}).`,
+            document: existingDoc,
+          });
+          return;
+        }
+
+        // Check chunk quota excluding the target document's current chunks (which get replaced)
+        const { count: otherChunks, error: chunkErr } = await auth.supabase
+          .from('chunks')
+          .select('id', { count: 'exact', head: true })
+          .neq('document_id', replaceDocumentId);
+
+        if (chunkErr) {
+          res.status(500).json({ error: 'Failed to verify chunk quota.' });
+          return;
+        }
+        if ((otherChunks ?? 0) >= config.limits.maxChunksPerUser) {
+          res.status(429).json({
+            error: `Chunk quota reached (${config.limits.maxChunksPerUser} chunks max). Delete unused documents first.`,
+          });
+          return;
+        }
+
+        const maxVersionNo = versionsList.reduce(
+          (max, v) => Math.max(max, Number(v.version_no) || 0),
+          0
+        );
+        const nextVersionNo = maxVersionNo + 1;
+        const versionId = crypto.randomUUID();
+        const storagePath = `${auth.userId}/${replaceDocumentId}/${versionId}.pdf`;
+
+        const { error: verInsErr } = await auth.supabase
+          .from('document_versions')
+          .insert({
+            id: versionId,
+            document_id: replaceDocumentId,
+            user_id: auth.userId,
+            version_no: nextVersionNo,
+            storage_path: storagePath,
+            file_hash: fileHash,
+            file_size_bytes: file.buffer.length,
+            status: 'processing',
+            page_count: pageCount,
+          });
+
+        if (verInsErr) {
+          res.status(500).json({ error: 'Failed to create replacement version.' });
+          return;
+        }
+
+        const { error: uploadErr } = await auth.supabase.storage
+          .from('documents')
+          .upload(storagePath, file.buffer, {
+            contentType: 'application/pdf',
+            upsert: false,
+          });
+
+        if (uploadErr) {
+          await auth.supabase.from('document_versions').delete().eq('id', versionId);
+          res.status(500).json({ error: 'Failed to store uploaded PDF file.' });
+          return;
+        }
+
+        ingestionQueue.enqueue({
+          userId: auth.userId,
+          documentId: replaceDocumentId,
+          versionId,
+          storagePath,
+        });
+
+        const updatedSummary = await fetchDocumentSummary(
+          auth.supabase,
+          replaceDocumentId
+        );
+        res.status(202).json({
+          skipped: false,
+          document: updatedSummary,
+        });
+        return;
+      }
+
+      // 3. New document creation: check identical active re-upload on same title (unless keep_separate)
+      if (mode === 'create') {
+        const { data: sameTitleDocs } = await auth.supabase
+          .from('documents')
+          .select('id, current_version_id')
+          .eq('title', title);
+
+        for (const candidate of sameTitleDocs ?? []) {
+          if (!candidate.current_version_id) continue;
+          const { data: activeVer } = await auth.supabase
+            .from('document_versions')
+            .select('file_hash')
+            .eq('id', candidate.current_version_id)
+            .maybeSingle();
+
+          if (activeVer?.file_hash === fileHash) {
+            const summary = await fetchDocumentSummary(
+              auth.supabase,
+              candidate.id as string
+            );
+            if (summary) {
+              res.status(200).json({
+                skipped: true,
+                reason: 'identical_reupload',
+                message: `This file matches the active version of "${title}".`,
+                document: summary,
+              });
+              return;
+            }
+          }
+        }
+      }
+
+      // 4. Enforce per-user document and chunk caps for new documents
       const { count: docCount, error: docCountErr } = await auth.supabase
         .from('documents')
         .select('id', { count: 'exact', head: true });
@@ -382,9 +559,7 @@ export function createDocumentsRouter(
         return;
       }
 
-      // 3. Create document & initial processing version via user-scoped RLS client
-      const title = sanitizeDocumentTitle(file.originalname);
-      const fileHash = computeSha256(file.buffer);
+      // 5. Create document & initial processing version via user-scoped RLS client
       const documentId = crypto.randomUUID();
       const versionId = crypto.randomUUID();
       const storagePath = `${auth.userId}/${documentId}/${versionId}.pdf`;
@@ -418,9 +593,7 @@ export function createDocumentsRouter(
           status: 'processing',
           page_count: pageCount,
         })
-        .select(
-          'id, document_id, version_no, file_hash, file_size_bytes, status, page_count, error, created_at'
-        )
+        .select(VERSION_SELECT_COLUMNS)
         .single();
 
       if (verInsErr || !verRow) {
@@ -429,7 +602,6 @@ export function createDocumentsRouter(
         return;
       }
 
-      // 4. Upload PDF to private Supabase Storage under user's folder
       const { error: uploadErr } = await auth.supabase.storage
         .from('documents')
         .upload(storagePath, file.buffer, {
@@ -443,7 +615,6 @@ export function createDocumentsRouter(
         return;
       }
 
-      // 5. Queue asynchronous background extraction + chunking + embedding
       ingestionQueue.enqueue({
         userId: auth.userId,
         documentId,
@@ -452,12 +623,176 @@ export function createDocumentsRouter(
       });
 
       res.status(202).json({
+        skipped: false,
         document: toDocumentSummary(docRow as DbDocumentRow, [
           verRow as DbVersionRow,
         ]),
       });
     }
   );
+
+  router.delete('/documents/:id', async (req: AuthenticatedRequest, res: Response) => {
+    const auth = req.auth;
+    if (!auth) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const idCheck = uuidSchema.safeParse(req.params.id);
+    if (!idCheck.success) {
+      res.status(400).json({ error: 'Invalid document ID.' });
+      return;
+    }
+    const documentId = idCheck.data;
+
+    // 1. Verify ownership via user-scoped RLS client
+    const { data: doc, error: docErr } = await auth.supabase
+      .from('documents')
+      .select('id')
+      .eq('id', documentId)
+      .maybeSingle();
+
+    if (docErr) {
+      res.status(500).json({ error: 'Failed to locate document.' });
+      return;
+    }
+    if (!doc) {
+      res.status(404).json({ error: 'Document not found.' });
+      return;
+    }
+
+    // 2. Collect all storage paths across every version of this document
+    const { data: versionRows, error: verErr } = await auth.supabase
+      .from('document_versions')
+      .select('storage_path')
+      .eq('document_id', documentId);
+
+    if (verErr) {
+      res.status(500).json({ error: 'Failed to list document files.' });
+      return;
+    }
+
+    const storagePaths = (versionRows ?? [])
+      .map((r) => r.storage_path as string)
+      .filter((p) => typeof p === 'string' && p.startsWith(`${auth.userId}/`));
+
+    // 3. Locate all citing assistant messages and their paired user prompt turns
+    const { data: citRows, error: citErr } = await auth.supabase
+      .from('message_citations')
+      .select('message_id')
+      .eq('document_id', documentId);
+
+    if (citErr) {
+      res.status(500).json({ error: 'Failed to inspect document citations.' });
+      return;
+    }
+
+    const citingMsgIds = new Set(
+      (citRows ?? []).map((r) => r.message_id as string)
+    );
+
+    const messageIdsToDelete = new Set<string>(citingMsgIds);
+    const touchedConversations = new Set<string>();
+
+    if (citingMsgIds.size > 0) {
+      const { data: citingMsgs, error: msgLookupErr } = await auth.supabase
+        .from('messages')
+        .select('id, conversation_id')
+        .in('id', [...citingMsgIds]);
+
+      if (msgLookupErr) {
+        res.status(500).json({ error: 'Failed to inspect citing messages.' });
+        return;
+      }
+
+      for (const m of citingMsgs ?? []) {
+        touchedConversations.add(m.conversation_id as string);
+      }
+
+      for (const convId of touchedConversations) {
+        const { data: convMsgs, error: convMsgsErr } = await auth.supabase
+          .from('messages')
+          .select('id, role')
+          .eq('conversation_id', convId)
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true });
+
+        if (convMsgsErr) {
+          res.status(500).json({ error: 'Failed to inspect conversation turns.' });
+          return;
+        }
+
+        const ordered = (convMsgs ?? []) as Array<{ id: string; role: string }>;
+        for (let idx = 0; idx < ordered.length; idx++) {
+          if (citingMsgIds.has(ordered[idx].id)) {
+            messageIdsToDelete.add(ordered[idx].id);
+            if (idx > 0 && ordered[idx - 1].role === 'user') {
+              messageIdsToDelete.add(ordered[idx - 1].id);
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Delete Storage objects first (always scoped to userId prefix)
+    if (storagePaths.length > 0) {
+      const storageClient = config.supabaseServiceRoleKey
+        ? createServiceRoleClient(config)
+        : auth.supabase;
+
+      const { error: rmErr } = await storageClient.storage
+        .from('documents')
+        .remove(storagePaths);
+
+      if (rmErr) {
+        res.status(500).json({ error: 'Failed to delete stored PDF files.' });
+        return;
+      }
+    }
+
+    // 5. Delete citing assistant messages & paired user prompt messages
+    if (messageIdsToDelete.size > 0) {
+      const { error: delMsgErr } = await auth.supabase
+        .from('messages')
+        .delete()
+        .in('id', [...messageIdsToDelete]);
+
+      if (delMsgErr) {
+        res.status(500).json({ error: 'Failed to delete citing chat messages.' });
+        return;
+      }
+
+      // Clean up conversations that now have zero messages left
+      for (const convId of touchedConversations) {
+        const { count } = await auth.supabase
+          .from('messages')
+          .select('id', { count: 'exact', head: true })
+          .eq('conversation_id', convId);
+
+        if ((count ?? 0) === 0) {
+          await auth.supabase.from('conversations').delete().eq('id', convId);
+        }
+      }
+    }
+
+    // 6. Delete document row (cascades document_versions and chunks)
+    const { error: delDocErr } = await auth.supabase
+      .from('documents')
+      .delete()
+      .eq('id', documentId);
+
+    if (delDocErr) {
+      res.status(500).json({ error: 'Failed to delete document record.' });
+      return;
+    }
+
+    res.status(200).json({
+      deleted: true,
+      documentId,
+      deletedFilesCount: storagePaths.length,
+      deletedMessagesCount: messageIdsToDelete.size,
+    });
+  });
 
   return router;
 }
