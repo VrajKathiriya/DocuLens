@@ -12,6 +12,7 @@ import {
 } from '../ingestion/validatePdf.js';
 import { createServiceRoleClient, type TypedSupabaseClient } from '../lib/supabase.js';
 import type { AuthenticatedRequest } from '../middleware/auth.js';
+import { createUserRateLimiter } from '../middleware/rateLimit.js';
 
 export type UiDocumentStatus = 'processing' | 'ready' | 'failed';
 
@@ -154,6 +155,12 @@ export function createDocumentsRouter(
   ingestionQueue: IngestionQueue
 ): Router {
   const router = Router();
+
+  const uploadRateLimit = createUserRateLimiter({
+    windowMs: config.rateLimits.windowMs,
+    maxRequests: config.rateLimits.uploadMax,
+    message: 'Upload rate limit reached.',
+  });
 
   const upload = multer({
     storage: multer.memoryStorage(),
@@ -329,6 +336,7 @@ export function createDocumentsRouter(
 
   router.post(
     '/documents',
+    uploadRateLimit,
     handleUploadMiddleware,
     async (req: AuthenticatedRequest, res: Response) => {
       const auth = req.auth;

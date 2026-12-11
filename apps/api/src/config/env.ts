@@ -52,6 +52,9 @@ const envSchema = z.object({
   RETRIEVAL_TOP_K: positiveInt(6),
   RETRIEVAL_MIN_VECTOR_SIM: unitFloat(0.45),
   RETRIEVAL_MIN_FTS_RANK: unitFloat(0.03),
+  RATE_LIMIT_WINDOW_MS: positiveInt(60000),
+  RATE_LIMIT_UPLOAD_MAX: positiveInt(10),
+  RATE_LIMIT_CHAT_MAX: positiveInt(12),
 });
 
 export interface AppConfig {
@@ -81,6 +84,11 @@ export interface AppConfig {
     topK: number;
     minVectorSimilarity: number;
     minFtsRank: number;
+  };
+  rateLimits: {
+    windowMs: number;
+    uploadMax: number;
+    chatMax: number;
   };
 }
 
@@ -137,6 +145,11 @@ export function parseConfig(rawEnv: Record<string, string | undefined> = process
       topK: Math.min(parsed.RETRIEVAL_TOP_K, 6),
       minVectorSimilarity: parsed.RETRIEVAL_MIN_VECTOR_SIM,
       minFtsRank: parsed.RETRIEVAL_MIN_FTS_RANK,
+    },
+    rateLimits: {
+      windowMs: parsed.RATE_LIMIT_WINDOW_MS,
+      uploadMax: parsed.RATE_LIMIT_UPLOAD_MAX,
+      chatMax: parsed.RATE_LIMIT_CHAT_MAX,
     },
   };
 }

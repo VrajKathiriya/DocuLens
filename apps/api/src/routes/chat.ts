@@ -9,6 +9,7 @@ import {
 } from '../chat/service.js';
 import type { AppConfig } from '../config/env.js';
 import type { AuthenticatedRequest } from '../middleware/auth.js';
+import { createUserRateLimiter } from '../middleware/rateLimit.js';
 
 const uuidSchema = z.string().uuid();
 
@@ -34,6 +35,11 @@ export function createChatRouter(
   deps: ChatServiceDeps = {}
 ): Router {
   const router = Router();
+  const chatRateLimit = createUserRateLimiter({
+    windowMs: config.rateLimits.windowMs,
+    maxRequests: config.rateLimits.chatMax,
+    message: 'Chat rate limit reached.',
+  });
 
   router.get('/conversations', async (req: AuthenticatedRequest, res: Response) => {
     const auth = req.auth;
@@ -71,7 +77,7 @@ export function createChatRouter(
     }
   });
 
-  router.post('/chat', async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/chat', chatRateLimit, async (req: AuthenticatedRequest, res: Response) => {
     const auth = req.auth;
     if (!auth) {
       res.status(401).json({ error: 'Unauthorized' });
