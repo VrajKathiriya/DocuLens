@@ -20,3 +20,17 @@ This log tracks places where the AI assistant made an incorrect assumption, flaw
   2. `GET /health?ping=db` queried `public.documents` using the public/anon client, which returns HTTP `401` (`Secret API key required`) under Supabase's `sb_publishable_` key model when no user JWT is present.
 - **How it was caught:** Caught by running a live Phase 1 smoke test against Supabase project `qeocrcbvkvfnswpbntal`, which failed with Postgres `42501: permission denied for table documents` for authenticated users and HTTP `401` on `/health?ping=db`.
 - **Fix applied:** Added [0002_grants_and_healthcheck.sql](file:///run/media/vraj-kathiriya/Data/Languages/DocuLens/supabase/migrations/0002_grants_and_healthcheck.sql) granting explicit table privileges to `authenticated` and `service_role` (while revoking from `PUBLIC, anon`) plus a `public.healthcheck()` RPC, and updated [health.ts](file:///run/media/vraj-kathiriya/Data/Languages/DocuLens/apps/api/src/routes/health.ts) to call `healthcheck` via the service-role client.
+
+---
+
+### Entry 3 — Embedding Pooling Mismatch Between Local `bge-small-en-v1.5` and Cloudflare Fallback (`provider.ts`)
+- **What went wrong:** The initial embedding prototype used `pooling: 'cls'` for local `Xenova/bge-small-en-v1.5` (`q8`), assuming Cloudflare Workers AI (`@cf/baai/bge-small-en-v1.5`) also used CLS pooling.
+- **How it was caught:** Caught during the Phase 2 cross-provider cosine similarity benchmark (`checkEmbeddings.ts`): local `cls` averaged `0.9495` (min `0.9320`) similarity against Cloudflare vectors, whereas local `mean` pooling averaged `0.9904` (min `0.9797`).
+- **Fix applied:** Switched default local pooling in [provider.ts](file:///run/media/vraj-kathiriya/Data/Languages/DocuLens/apps/api/src/embeddings/provider.ts) to `'mean'` so local and Cloudflare fallback embeddings share the same vector space.
+
+---
+
+### Entry 4 — Cloudflare Workers AI Auto-Parsed JSON `result.response` Bug (`llm/provider.ts`)
+- **What went wrong:** `callCloudflareGrounded` assumed `payload.result.response` was always a `string`. When Cloudflare Workers AI returns valid JSON, it populates `result.response` as an already-parsed JavaScript `object` (while keeping the raw JSON text in `result.choices[0].message.content`), causing valid fallback responses to throw `Invalid Cloudflare AI payload`.
+- **How it was caught:** Caught during the Phase 2 live Cloudflare Workers AI fallback check (`checkLlm.ts`).
+- **Fix applied:** Updated [provider.ts](file:///run/media/vraj-kathiriya/Data/Languages/DocuLens/apps/api/src/llm/provider.ts) to read `result.choices[0].message.content` first and accept both `string` and pre-parsed `object` formats for `result.response`.

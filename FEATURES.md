@@ -17,9 +17,9 @@ Legend:
 - ✅ Live Supabase `.env` setup, migrations (`0001`, `0002`), and two-user auth + RLS + storage + RPC smoke test verified on `qeocrcbvkvfnswpbntal`
 
 ## Phase 2 — Feasibility Checks
-- 🟡 Embedding model (`bge-small-en-v1.5`, quantized `q8` vs fallback) memory & speed check for Render 512 MB RAM
-- 🟡 Layout-aware PDF & table extraction benchmark on 3 real table-heavy PDFs (`pdfjs-dist`)
-- 🟡 Groq (`openai/gpt-oss-120b`) and Cloudflare Workers AI fallback quality, rate-limit, and TPM verification
+- ✅ Embedding model (`bge-small-en-v1.5`, quantized `q8` vs fallback) memory & speed check for Render 512 MB RAM (`243.2 MB` peak RSS, `0.9904` CF cosine alignment with `mean` pooling)
+- ✅ Layout-aware PDF & table extraction benchmark on 3 real/generated table-heavy PDFs (`pdfjs-dist`) + scanned PDF detection
+- ✅ Groq (`openai/gpt-oss-120b`) and Cloudflare Workers AI fallback quality, rate-limit, and TPM verification (`900–1049` tokens/query)
 
 ## Phase 3 — Document Upload, Validation & Ingestion
 - 🟡 File upload endpoint (`POST /api/documents`) validating PDF magic bytes, encryption/corruption, 20 MB size limit, 300-page cap, and 20-document / chunk caps per user
