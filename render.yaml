@@ -3,14 +3,12 @@ services:
     name: doculens-api
     runtime: node
     plan: free
-    buildCommand: npm ci && npm --workspace=apps/api run build && npm --workspace=apps/api run precache:model
+    buildCommand: npm ci --include=dev && npm --workspace=apps/api run build && npm --workspace=apps/api run precache:model
     startCommand: npm --workspace=apps/api run start
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 4000
       - key: FRONTEND_ORIGIN
         sync: false
       - key: SUPABASE_URL
