@@ -1,6 +1,11 @@
 import type { AppConfig } from '../config/env.js';
 import type { ContextChunk, RawGroundedReply } from './quoteVerifier.js';
 
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
 export interface LlmTokenUsage {
   promptTokens: number | null;
   completionTokens: number | null;
@@ -9,6 +14,15 @@ export interface LlmTokenUsage {
 
 export interface GroundedGenerationResult {
   reply: RawGroundedReply;
+  provider: 'groq' | 'cloudflare';
+  model: string;
+  usage: LlmTokenUsage;
+  fallbackUsed: boolean;
+}
+
+export interface RawCompletionResult {
+  text: string | null;
+  parsedObject: Record<string, unknown> | null;
   provider: 'groq' | 'cloudflare';
   model: string;
   usage: LlmTokenUsage;
@@ -64,7 +78,6 @@ export function parseGroundedJson(rawText: string): RawGroundedReply {
   const trimmed = rawText.trim();
   let jsonCandidate = trimmed;
 
-  // Strip markdown code fences if a fallback model emits them
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenceMatch) {
     jsonCandidate = fenceMatch[1].trim();
@@ -84,27 +97,25 @@ export function parseGroundedJson(rawText: string): RawGroundedReply {
   };
 }
 
-export async function callGroqGrounded(
-  question: string,
-  chunks: ContextChunk[],
+async function callGroqCompletion(
+  messages: ChatMessage[],
+  options: { maxTokens: number; jsonMode: boolean },
   config: Pick<AppConfig, 'groqApiKey' | 'groqModel'>
-): Promise<Omit<GroundedGenerationResult, 'fallbackUsed'>> {
+): Promise<Omit<RawCompletionResult, 'fallbackUsed'>> {
   if (!config.groqApiKey) {
     throw new LlmProviderError('Groq API key is not configured.', { retryable: true });
   }
 
   const body: Record<string, unknown> = {
     model: config.groqModel,
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: buildUserPrompt(question, chunks) },
-    ],
+    messages,
     temperature: 0,
-    max_completion_tokens: 900,
-    response_format: { type: 'json_object' },
+    max_completion_tokens: options.maxTokens,
   };
 
-  // Keep reasoning budget minimal for gpt-oss models to respect Groq's ~8k TPM free limit
+  if (options.jsonMode) {
+    body.response_format = { type: 'json_object' };
+  }
   if (/gpt-oss/i.test(config.groqModel)) {
     body.reasoning_effort = 'low';
   }
@@ -142,7 +153,8 @@ export async function callGroqGrounded(
   }
 
   return {
-    reply: parseGroundedJson(content),
+    text: content,
+    parsedObject: null,
     provider: 'groq',
     model: config.groqModel,
     usage: {
@@ -153,11 +165,11 @@ export async function callGroqGrounded(
   };
 }
 
-export async function callCloudflareGrounded(
-  question: string,
-  chunks: ContextChunk[],
+async function callCloudflareCompletion(
+  messages: ChatMessage[],
+  options: { maxTokens: number },
   config: Pick<AppConfig, 'cloudflareAccountId' | 'cloudflareApiToken' | 'cloudflareLlmModel'>
-): Promise<Omit<GroundedGenerationResult, 'fallbackUsed'>> {
+): Promise<Omit<RawCompletionResult, 'fallbackUsed'>> {
   if (!config.cloudflareAccountId || !config.cloudflareApiToken) {
     throw new LlmProviderError('Cloudflare Workers AI credentials are not configured.', {
       retryable: false,
@@ -172,12 +184,9 @@ export async function callCloudflareGrounded(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: buildUserPrompt(question, chunks) },
-      ],
+      messages,
       temperature: 0,
-      max_tokens: 700,
+      max_tokens: options.maxTokens,
     }),
   });
 
@@ -192,7 +201,7 @@ export async function callCloudflareGrounded(
   const payload = (await response.json()) as {
     success?: boolean;
     result?: {
-      response?: string | Partial<RawGroundedReply>;
+      response?: string | Record<string, unknown>;
       choices?: Array<{ message?: { content?: string | null } }>;
       usage?: {
         prompt_tokens?: number;
@@ -210,24 +219,22 @@ export async function callCloudflareGrounded(
 
   const choiceText = payload.result.choices?.[0]?.message?.content;
   const rawResponse = payload.result.response;
-  let reply: RawGroundedReply;
+  let text: string | null = null;
+  let parsedObject: Record<string, unknown> | null = null;
 
   if (typeof choiceText === 'string' && choiceText.trim().length > 0) {
-    reply = parseGroundedJson(choiceText);
+    text = choiceText;
   } else if (typeof rawResponse === 'string') {
-    reply = parseGroundedJson(rawResponse);
+    text = rawResponse;
   } else if (rawResponse && typeof rawResponse === 'object') {
-    reply = {
-      answer: typeof rawResponse.answer === 'string' ? rawResponse.answer : '',
-      abstained: Boolean(rawResponse.abstained),
-      citations: Array.isArray(rawResponse.citations) ? rawResponse.citations : [],
-    };
+    parsedObject = rawResponse;
   } else {
     throw new LlmProviderError('Cloudflare AI returned an empty response.', { retryable: false });
   }
 
   return {
-    reply,
+    text,
+    parsedObject,
     provider: 'cloudflare',
     model: config.cloudflareLlmModel,
     usage: {
@@ -236,6 +243,33 @@ export async function callCloudflareGrounded(
       totalTokens: payload.result.usage?.total_tokens ?? null,
     },
   };
+}
+
+/**
+ * Shared LLM completion runner: Groq primary with automatic Cloudflare Workers AI fallback.
+ */
+export async function executeChatCompletion(
+  messages: ChatMessage[],
+  options: { maxTokens: number; jsonMode: boolean; forceCloudflare?: boolean },
+  config: AppConfig
+): Promise<RawCompletionResult> {
+  if (options.forceCloudflare) {
+    const cf = await callCloudflareCompletion(messages, options, config);
+    return { ...cf, fallbackUsed: true };
+  }
+
+  try {
+    const groq = await callGroqCompletion(messages, options, config);
+    return { ...groq, fallbackUsed: false };
+  } catch (err) {
+    const canFallback = Boolean(config.cloudflareAccountId && config.cloudflareApiToken);
+    const shouldFallback = err instanceof LlmProviderError ? err.retryable : true;
+    if (canFallback && shouldFallback) {
+      const cf = await callCloudflareCompletion(messages, options, config);
+      return { ...cf, fallbackUsed: true };
+    }
+    throw err;
+  }
 }
 
 /**
@@ -248,21 +282,38 @@ export async function generateGroundedAnswer(
   config: AppConfig,
   options: { forceCloudflare?: boolean } = {}
 ): Promise<GroundedGenerationResult> {
-  if (options.forceCloudflare) {
-    const cf = await callCloudflareGrounded(question, chunks, config);
-    return { ...cf, fallbackUsed: true };
+  const result = await executeChatCompletion(
+    [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: buildUserPrompt(question, chunks) },
+    ],
+    {
+      maxTokens: 900,
+      jsonMode: true,
+      forceCloudflare: options.forceCloudflare,
+    },
+    config
+  );
+
+  let reply: RawGroundedReply;
+  if (result.text !== null) {
+    reply = parseGroundedJson(result.text);
+  } else if (result.parsedObject) {
+    const raw = result.parsedObject as Partial<RawGroundedReply>;
+    reply = {
+      answer: typeof raw.answer === 'string' ? raw.answer : '',
+      abstained: Boolean(raw.abstained),
+      citations: Array.isArray(raw.citations) ? raw.citations : [],
+    };
+  } else {
+    throw new LlmProviderError('Empty response from LLM provider.', { retryable: false });
   }
 
-  try {
-    const groq = await callGroqGrounded(question, chunks, config);
-    return { ...groq, fallbackUsed: false };
-  } catch (err) {
-    const canFallback = Boolean(config.cloudflareAccountId && config.cloudflareApiToken);
-    const shouldFallback = err instanceof LlmProviderError ? err.retryable : true;
-    if (canFallback && shouldFallback) {
-      const cf = await callCloudflareGrounded(question, chunks, config);
-      return { ...cf, fallbackUsed: true };
-    }
-    throw err;
-  }
+  return {
+    reply,
+    provider: result.provider,
+    model: result.model,
+    usage: result.usage,
+    fallbackUsed: result.fallbackUsed,
+  };
 }

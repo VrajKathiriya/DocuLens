@@ -23,6 +23,12 @@ const positiveInt = (fallback: number) =>
     z.number().int().positive()
   );
 
+const unitFloat = (fallback: number) =>
+  z.preprocess(
+    (v) => (v === undefined || v === '' ? fallback : Number(v)),
+    z.number().min(0).max(1)
+  );
+
 const envSchema = z.object({
   PORT: positiveInt(4000),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -43,6 +49,9 @@ const envSchema = z.object({
   MAX_DOCS_PER_USER: positiveInt(20),
   MAX_CHUNKS_PER_USER: positiveInt(5000),
   EXTRACTION_TIMEOUT_MS: positiveInt(60000),
+  RETRIEVAL_TOP_K: positiveInt(5),
+  RETRIEVAL_MIN_VECTOR_SIM: unitFloat(0.55),
+  RETRIEVAL_MIN_FTS_RANK: unitFloat(0.03),
 });
 
 export interface AppConfig {
@@ -67,6 +76,11 @@ export interface AppConfig {
     maxDocsPerUser: number;
     maxChunksPerUser: number;
     extractionTimeoutMs: number;
+  };
+  retrieval: {
+    topK: number;
+    minVectorSimilarity: number;
+    minFtsRank: number;
   };
 }
 
@@ -118,6 +132,11 @@ export function parseConfig(rawEnv: Record<string, string | undefined> = process
       maxDocsPerUser: parsed.MAX_DOCS_PER_USER,
       maxChunksPerUser: parsed.MAX_CHUNKS_PER_USER,
       extractionTimeoutMs: parsed.EXTRACTION_TIMEOUT_MS,
+    },
+    retrieval: {
+      topK: Math.min(parsed.RETRIEVAL_TOP_K, 6),
+      minVectorSimilarity: parsed.RETRIEVAL_MIN_VECTOR_SIM,
+      minFtsRank: parsed.RETRIEVAL_MIN_FTS_RANK,
     },
   };
 }
