@@ -46,6 +46,7 @@ export const ABSTAIN_MESSAGE = "I couldn't find this in your documents.";
  */
 export function normalizeForQuoteMatch(text: string): string {
   return text
+    .replace(/\\([|*_`\\])/g, '$1')
     .replace(/\|/g, ' ')
     .replace(/(?:^|\s)-{3,}(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')

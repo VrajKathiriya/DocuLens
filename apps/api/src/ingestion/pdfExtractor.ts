@@ -40,6 +40,9 @@ export class PdfExtractionError extends Error {
 
 interface PositionedSpan {
   text: string;
+  isSpace: boolean;
+  hadLeadingSpace: boolean;
+  hadTrailingSpace: boolean;
   x: number;
   y: number;
   width: number;
@@ -87,29 +90,66 @@ function buildRowSegments(spans: PositionedSpan[], rowHeight: number): {
   const gapThreshold = Math.max(8.5, rowHeight * 0.95);
   const segments: CellSegment[] = [];
 
+  let pendingSpace = false;
+
   for (const span of sorted) {
+    if (span.isSpace) {
+      pendingSpace = true;
+      continue;
+    }
     const cleaned = span.text.replace(/\s+/g, ' ').trim();
-    if (!cleaned) continue;
+    if (!cleaned) {
+      pendingSpace = true;
+      continue;
+    }
 
     const spanEnd = span.x + Math.max(span.width, cleaned.length * rowHeight * 0.42);
     const last = segments[segments.length - 1];
 
     if (!last) {
-      segments.push({ text: cleaned, xStart: span.x, xEnd: spanEnd });
+      pendingSpace = false;
+      segments.push({
+        text: cleaned,
+        xStart: span.x,
+        xEnd: spanEnd,
+        prevEndedSpace: span.hadTrailingSpace,
+      } as CellSegment & { prevEndedSpace?: boolean });
       continue;
     }
 
+    const lastWithMeta = last as CellSegment & { prevEndedSpace?: boolean };
     const gap = span.x - last.xEnd;
     if (gap <= gapThreshold) {
+      const punctuationJoin =
+        /^[,.;:!?)\]\-]/.test(cleaned) || /[(\[\-\/]$/.test(last.text);
       const needsSpace =
-        !last.text.endsWith(' ') &&
-        !cleaned.startsWith(' ') &&
-        gap > Math.max(0.8, rowHeight * 0.12);
+        pendingSpace ||
+        lastWithMeta.prevEndedSpace ||
+        span.hadLeadingSpace ||
+        (!punctuationJoin && gap > 0.15);
       last.text = needsSpace ? `${last.text} ${cleaned}` : `${last.text}${cleaned}`;
       last.xEnd = Math.max(last.xEnd, spanEnd);
+      lastWithMeta.prevEndedSpace = span.hadTrailingSpace;
     } else {
-      segments.push({ text: cleaned, xStart: span.x, xEnd: spanEnd });
+      segments.push({
+        text: cleaned,
+        xStart: span.x,
+        xEnd: spanEnd,
+        prevEndedSpace: span.hadTrailingSpace,
+      } as CellSegment & { prevEndedSpace?: boolean });
     }
+    pendingSpace = false;
+  }
+
+  // Collapse a standalone leading bullet marker ('-', '*', '•') into the text segment
+  // so bullet lists are treated as prose rather than fake 2-column tables.
+  if (segments.length >= 2 && /^[-•*▪‣–]$/.test(segments[0].text)) {
+    segments[1] = {
+      text: `${segments[0].text} ${segments[1].text}`,
+      xStart: segments[0].xStart,
+      xEnd: segments[1].xEnd,
+    };
+    segments.shift();
   }
 
   return {
@@ -128,15 +168,27 @@ function groupSpansIntoRows(items: unknown[], pageHeight: number): VisualRow[] {
   for (const raw of items) {
     if (!isTextItem(raw)) continue;
     const text = raw.str;
-    if (!text || text.trim().length === 0) continue;
+    if (!text) continue;
 
     const x = raw.transform[4] ?? 0;
     const y = raw.transform[5] ?? 0;
     const h = Math.abs(raw.transform[3] ?? raw.height ?? 10) || 10;
     const w = Math.max(0, raw.width ?? 0);
+    const isSpace = text.trim().length === 0;
 
-    spans.push({ text, x, y, width: w, height: h });
-    heights.push(h);
+    spans.push({
+      text,
+      isSpace,
+      hadLeadingSpace: /^\s/.test(text),
+      hadTrailingSpace: /\s$/.test(text),
+      x,
+      y,
+      width: w,
+      height: h,
+    });
+    if (!isSpace) {
+      heights.push(h);
+    }
   }
 
   if (spans.length === 0) return [];
@@ -350,15 +402,18 @@ function reconstructPageBlocks(rows: VisualRow[], pageNumber: number): Extracted
       if (j - i >= 2) {
         const tableRows = rows.slice(i, j);
         const { headers, rows: bodyRows, markdown } = buildMarkdownTable(tableRows);
-        blocks.push({
-          kind: 'table',
-          pageNumber,
-          content: markdown,
-          headers,
-          rows: bodyRows,
-        });
-        i = j;
-        continue;
+        // Require at least 2 real columns to avoid wrapping wrapped prose or single-column lists as tables
+        if (headers.length >= 2) {
+          blocks.push({
+            kind: 'table',
+            pageNumber,
+            content: markdown,
+            headers,
+            rows: bodyRows,
+          });
+          i = j;
+          continue;
+        }
       }
     }
 
@@ -366,13 +421,16 @@ function reconstructPageBlocks(rows: VisualRow[], pageNumber: number): Extracted
     const textLines: string[] = [rows[i].plainText];
     let j = i + 1;
     while (j < rows.length) {
-      // Stop before a multi-row table
+      // Stop before a real multi-row, multi-column table
       if (
         rows[j].segments.length >= 2 &&
         j + 1 < rows.length &&
         rows[j + 1].segments.length >= 2
       ) {
-        break;
+        const probe = buildMarkdownTable(rows.slice(j, j + 2));
+        if (probe.headers.length >= 2) {
+          break;
+        }
       }
 
       const gapY = rows[j - 1].y - rows[j].y;

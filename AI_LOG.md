@@ -34,3 +34,13 @@ This log tracks places where the AI assistant made an incorrect assumption, flaw
 - **What went wrong:** `callCloudflareGrounded` assumed `payload.result.response` was always a `string`. When Cloudflare Workers AI returns valid JSON, it populates `result.response` as an already-parsed JavaScript `object` (while keeping the raw JSON text in `result.choices[0].message.content`), causing valid fallback responses to throw `Invalid Cloudflare AI payload`.
 - **How it was caught:** Caught during the Phase 2 live Cloudflare Workers AI fallback check (`checkLlm.ts`).
 - **Fix applied:** Updated [provider.ts](file:///run/media/vraj-kathiriya/Data/Languages/DocuLens/apps/api/src/llm/provider.ts) to read `result.choices[0].message.content` first and accept both `string` and pre-parsed `object` formats for `result.response`.
+
+---
+
+### Entry 5 — Real-World Unseen Resume PDF Exposing False Tables, Escaped Pipe Quotes & Over-Aggressive Threshold (`pdfExtractor.ts`, `quoteVerifier.ts`, `env.ts`)
+- **What went wrong:** Testing a real resume PDF (`fixtures/pdfs/vraj-resume.pdf`) caused every chat query to return `"I couldn't find this in your documents."`:
+  1. Bullet lists (`- ...`) and single-column lines with right-aligned dates/tags were extracted as 1-column markdown tables with `\|` escaped pipes; `normalizeForQuoteMatch` stripped `|` leaving `\` behind, causing `verifyGroundedReply` to drop valid quotes.
+  2. Standalone `" "` `TextItem` objects in `pdfjs-dist` were discarded, concatenating bold/regular runs (`functionalityusing`).
+  3. `RETRIEVAL_MIN_VECTOR_SIM = 0.55` blocked broad/meta queries (`"what is the name mentioned in this file"` at `0.52`, `"designation..."` at `0.51`) before the LLM could read the chunks, and prior abstention turns polluted follow-up rewrites.
+- **How it was caught:** Caught immediately when testing `vraj-resume.pdf` in the live UI and tracing per-chunk similarity scores and quote verification.
+- **Fix applied:** Updated [pdfExtractor.ts](file:///run/media/vraj-kathiriya/Data/Languages/DocuLens/apps/api/src/ingestion/pdfExtractor.ts) to preserve explicit space items, merge leading bullet markers, and require `>= 2` real columns for tables; updated [quoteVerifier.ts](file:///run/media/vraj-kathiriya/Data/Languages/DocuLens/apps/api/src/llm/quoteVerifier.ts) to unescape `\|`; updated [rewriteQuestion.ts](file:///run/media/vraj-kathiriya/Data/Languages/DocuLens/apps/api/src/chat/rewriteQuestion.ts) to exclude abstention turns and keep standalone questions intact; and calibrated `RETRIEVAL_MIN_VECTOR_SIM` to `0.45` (`topK=6`).

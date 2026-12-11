@@ -7,6 +7,7 @@ import { rewriteFollowupQuestion } from '../src/chat/rewriteQuestion.js';
 import { parseConfig } from '../src/config/env.js';
 import type { TypedSupabaseClient } from '../src/lib/supabase.js';
 import { LlmProviderError } from '../src/llm/provider.js';
+import { verifyGroundedReply } from '../src/llm/quoteVerifier.js';
 import type { AuthVerifier } from '../src/middleware/auth.js';
 
 function startTestServer(app: ReturnType<typeof createApp>): Promise<{
@@ -231,4 +232,34 @@ test('POST /api/chat validates input, enforces auth, and returns friendly 503 if
   assert.equal(rateLimited.status, 503);
   const errJson = (await rateLimited.json()) as { error: string };
   assert.match(errJson.error, /rate-limited|try again/i);
+});
+
+test('verifyGroundedReply matches quotes across markdown-escaped pipes', () => {
+  const verified = verifyGroundedReply(
+    {
+      answer: 'JavaScript, TypeScript, C, C++, HTML, CSS',
+      abstained: false,
+      citations: [
+        {
+          chunk_id: 'c-1',
+          quote: 'Languages: JavaScript | TypeScript | C |C++ | HTML | CSS',
+        },
+      ],
+    },
+    [
+      {
+        chunkId: 'c-1',
+        documentId: 'doc-1',
+        documentTitle: 'resume.pdf',
+        versionNo: 1,
+        pageStart: 1,
+        pageEnd: 1,
+        kind: 'text',
+        content: 'SKILLS - Languages: JavaScript \\| TypeScript \\| C \\|C++ \\| HTML \\| CSS',
+      },
+    ]
+  );
+
+  assert.equal(verified.abstained, false);
+  assert.equal(verified.citations.length, 1);
 });

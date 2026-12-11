@@ -49,8 +49,8 @@ const envSchema = z.object({
   MAX_DOCS_PER_USER: positiveInt(20),
   MAX_CHUNKS_PER_USER: positiveInt(5000),
   EXTRACTION_TIMEOUT_MS: positiveInt(60000),
-  RETRIEVAL_TOP_K: positiveInt(5),
-  RETRIEVAL_MIN_VECTOR_SIM: unitFloat(0.55),
+  RETRIEVAL_TOP_K: positiveInt(6),
+  RETRIEVAL_MIN_VECTOR_SIM: unitFloat(0.45),
   RETRIEVAL_MIN_FTS_RANK: unitFloat(0.03),
 });
 
