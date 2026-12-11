@@ -99,7 +99,7 @@ export function parseConfig(rawEnv: Record<string, string | undefined> = process
   const parsed = envSchema.parse(rawEnv);
 
   const configuredOrigins = parsed.FRONTEND_ORIGIN.split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
   const allowedOrigins =

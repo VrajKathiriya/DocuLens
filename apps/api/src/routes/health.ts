@@ -8,6 +8,14 @@ import { createServiceRoleClient } from '../lib/supabase.js';
 export function createHealthRouter(config: AppConfig): Router {
   const router = Router();
 
+  router.get('/', (_req: Request, res: Response) => {
+    res.status(200).json({
+      ok: true,
+      service: 'doculens-api',
+      healthEndpoint: '/health',
+    });
+  });
+
   router.get('/health', async (req: Request, res: Response) => {
     const pingDb = req.query.ping === 'db';
     let dbStatus: 'skipped' | 'ok' | 'unconfigured' | 'error' = 'skipped';
