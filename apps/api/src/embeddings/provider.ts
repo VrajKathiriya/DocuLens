@@ -5,7 +5,8 @@ import type { AppConfig } from '../config/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DEFAULT_CACHE_DIR = path.resolve(__dirname, '../../../../.cache/transformers');
+// Stored inside apps/api/.cache/transformers so Render build slugs preserve it when rootDir=apps/api
+const DEFAULT_CACHE_DIR = path.resolve(__dirname, '../../.cache/transformers');
 
 export type EmbeddingDtype = 'q8' | 'fp32' | 'fp16' | 'q4';
 

@@ -129,6 +129,54 @@ export async function checkBackendHealth(timeoutMs = 5000): Promise<HealthRespon
 }
 
 /**
+ * Polls /health across Render free-tier cold starts (which may return 502/503 or
+ * timeout initially for up to ~60s) before failing.
+ */
+export async function waitForBackendWakeup(options: {
+  onWaking?: () => void;
+  maxWaitMs?: number;
+  signal?: AbortSignal;
+} = {}): Promise<HealthResponse> {
+  const maxWaitMs = options.maxWaitMs ?? 65_000;
+  const startedAt = Date.now();
+  let notifiedWaking = false;
+
+  const wakeTimer = setTimeout(() => {
+    if (!notifiedWaking) {
+      notifiedWaking = true;
+      options.onWaking?.();
+    }
+  }, 2000);
+
+  try {
+    while (true) {
+      if (options.signal?.aborted) {
+        throw new Error('Cancelled');
+      }
+
+      try {
+        return await checkBackendHealth(6000);
+      } catch (err) {
+        if (options.signal?.aborted) {
+          throw new Error('Cancelled');
+        }
+        const elapsed = Date.now() - startedAt;
+        if (elapsed >= maxWaitMs) {
+          throw err;
+        }
+        if (!notifiedWaking) {
+          notifiedWaking = true;
+          options.onWaking?.();
+        }
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  } finally {
+    clearTimeout(wakeTimer);
+  }
+}
+
+/**
  * Calls GET /api/me using the caller's Supabase access token to verify
  * Express JWT validation and per-request RLS database queries.
  */

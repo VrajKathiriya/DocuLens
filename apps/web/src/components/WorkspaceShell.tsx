@@ -3,8 +3,8 @@
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  checkBackendHealth,
   fetchBackendMe,
+  waitForBackendWakeup,
   type DocumentSummaryDto,
   type MeResponse,
 } from '@/lib/api';
@@ -30,6 +30,7 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
   const [documents, setDocuments] = useState<DocumentSummaryDto[]>([]);
   const [readyDocCount, setReadyDocCount] = useState<number>(0);
   const [chatRefreshTrigger, setChatRefreshTrigger] = useState<number>(0);
+  const [retrySeq, setRetrySeq] = useState<number>(0);
   const [signingOut, setSigningOut] = useState(false);
 
   const getAccessToken = useCallback(async (): Promise<string | null> => {
@@ -51,30 +52,32 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    const wakeTimer = setTimeout(() => {
-      if (!cancelled) {
-        setBackendStatus((prev) =>
-          prev.state === 'checking' ? { state: 'waking' } : prev
-        );
-      }
-    }, 2000);
+    const controller = new AbortController();
+    setBackendStatus({ state: 'checking' });
 
     async function verifyConnection() {
       try {
-        await checkBackendHealth(15000);
+        await waitForBackendWakeup({
+          signal: controller.signal,
+          maxWaitMs: 65_000,
+          onWaking: () => {
+            if (!controller.signal.aborted) {
+              setBackendStatus({ state: 'waking' });
+            }
+          },
+        });
         const token = await getAccessToken();
         if (!token) {
           throw new Error('Active session token not found.');
         }
 
         const me = await fetchBackendMe(token);
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setReadyDocCount(me.documentCount);
           setBackendStatus({ state: 'ready', me });
         }
       } catch (err) {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setBackendStatus({
             state: 'error',
             message:
@@ -83,18 +86,15 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
                 : 'Unable to reach Express backend.',
           });
         }
-      } finally {
-        clearTimeout(wakeTimer);
       }
     }
 
     void verifyConnection();
 
     return () => {
-      cancelled = true;
-      clearTimeout(wakeTimer);
+      controller.abort();
     };
-  }, [getAccessToken]);
+  }, [getAccessToken, retrySeq]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -154,8 +154,8 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
               </span>
             )}
             {backendStatus.state === 'waking' && (
-              <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800">
-                Waking up backend server (free-tier cold start)...
+              <span className="animate-pulse rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800">
+                Waking up backend server (free-tier cold start can take ~50s)...
               </span>
             )}
             {backendStatus.state === 'ready' && (
@@ -164,9 +164,18 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
               </span>
             )}
             {backendStatus.state === 'error' && (
-              <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-800">
-                API check failed: {backendStatus.message}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-800">
+                  API unavailable: {backendStatus.message}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRetrySeq((n) => n + 1)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Retry
+                </button>
+              </div>
             )}
           </div>
         </section>
