@@ -7,13 +7,14 @@ Legend:
 ---
 
 ## Phase 1 — Foundation, Schema & Authentication
-- 🟡 Git repository initialized with small commit history, `.gitignore`, `.env.example`, and TypeScript workspaces (`apps/web`, `apps/api`)
-- 🟡 Supabase PostgreSQL schema migration (`documents`, `document_versions`, `chunks`, `conversations`, `messages`, `message_citations`) with `pgvector` HNSW + `tsvector` GIN indexes
-- 🟡 Row Level Security (RLS) policies enforcing `auth.uid() = user_id` across all tables
-- 🟡 Private Supabase Storage bucket (`documents`) with folder-scoped policies (`<user_id>/*`)
-- 🟡 Retrieval (`match_chunks_hybrid`) and atomic version-swap SQL RPC functions
-- 🟡 Express backend foundation (`GET /health`, strict CORS, Bearer JWT verification, per-request user-scoped Supabase client, `GET /api/me`)
-- 🟡 Next.js + Tailwind frontend foundation with Supabase Auth (signup, login, logout, protected routes)
+- ✅ Git repository initialized with small commit history, `.gitignore`, `.env.example`, and TypeScript workspaces (`apps/web`, `apps/api`)
+- 🟡 Supabase PostgreSQL schema migration (`documents`, `document_versions`, `chunks`, `conversations`, `messages`, `message_citations`) with `pgvector` HNSW + `tsvector` GIN indexes (SQL written; pending run on `qeocrcbvkvfnswpbntal`)
+- 🟡 Row Level Security (RLS) policies enforcing `auth.uid() = user_id` across all tables (SQL written; pending run on `qeocrcbvkvfnswpbntal`)
+- 🟡 Private Supabase Storage bucket (`documents`) with folder-scoped policies (`<user_id>/*`) (SQL written; pending run on `qeocrcbvkvfnswpbntal`)
+- 🟡 Retrieval (`match_chunks_hybrid`) and atomic version-swap SQL RPC functions (SQL written; pending run on `qeocrcbvkvfnswpbntal`)
+- ✅ Express backend foundation (`GET /health`, strict CORS, Bearer JWT verification, per-request user-scoped Supabase client, `GET /api/me` — built & unit-tested)
+- ✅ Next.js + Tailwind frontend foundation with Supabase Auth UI & SSR middleware (built & linted)
+- 🟡 Live Supabase `.env` setup, migration run, and end-to-end signup/login/RLS smoke test on `qeocrcbvkvfnswpbntal`
 
 ## Phase 2 — Feasibility Checks
 - 🟡 Embedding model (`bge-small-en-v1.5`, quantized `q8` vs fallback) memory & speed check for Render 512 MB RAM
