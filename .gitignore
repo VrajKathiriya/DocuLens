@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Environment variables (never commit real secrets)
+.env
+.env*
+!.env.example
+!**/.env.example
+
+# Build & framework outputs
+dist/
+build/
+out/
+.next/
+*.tsbuildinfo
+.turbo/
+.vercel/
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Local brief source documents
+ViralLens_Take-Home__Chat_With_Your_Documents.pdf
+ViralLens_Antigravity_Decision_Summary_v2.docx
+
+# Logs & caches
+*.log
+npm-debug.log*
+.cache/

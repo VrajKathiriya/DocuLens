@@ -1,0 +1,20 @@
+{
+  "name": "doculens",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DocuLens — grounded RAG chat over user PDFs with versioned documents and verified citations",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm --workspace=apps/api run dev\" \"npm --workspace=apps/web run dev\"",
+    "build": "npm --workspace=apps/api run build && npm --workspace=apps/web run build",
+    "typecheck": "npm --workspace=apps/api run typecheck && npm --workspace=apps/web run typecheck",
+    "lint": "npm --workspace=apps/api run lint && npm --workspace=apps/web run lint",
+    "test": "npm --workspace=apps/api run test && npm --workspace=apps/web run test"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
