@@ -1,9 +1,15 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { checkBackendHealth, fetchBackendMe, type MeResponse } from '@/lib/api';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  checkBackendHealth,
+  fetchBackendMe,
+  type DocumentSummaryDto,
+  type MeResponse,
+} from '@/lib/api';
 import { createBrowserSupabaseClient } from '@/lib/supabase/client';
+import { DocumentLibrary } from '@/components/DocumentLibrary';
 
 interface WorkspaceShellProps {
   userEmail: string;
@@ -20,7 +26,21 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>({
     state: 'checking',
   });
+  const [readyDocCount, setReadyDocCount] = useState<number>(0);
   const [signingOut, setSigningOut] = useState(false);
+
+  const getAccessToken = useCallback(async (): Promise<string | null> => {
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) return null;
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    return session?.access_token ?? null;
+  }, []);
+
+  const handleDocumentsChange = useCallback((docs: DocumentSummaryDto[]) => {
+    setReadyDocCount(docs.filter((d) => Boolean(d.activeVersion)).length);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,21 +55,14 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
     async function verifyConnection() {
       try {
         await checkBackendHealth(15000);
-        const supabase = createBrowserSupabaseClient();
-        if (!supabase) {
-          throw new Error('Supabase browser client unavailable.');
-        }
-
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-
-        if (!session?.access_token) {
+        const token = await getAccessToken();
+        if (!token) {
           throw new Error('Active session token not found.');
         }
 
-        const me = await fetchBackendMe(session.access_token);
+        const me = await fetchBackendMe(token);
         if (!cancelled) {
+          setReadyDocCount(me.documentCount);
           setBackendStatus({ state: 'ready', me });
         }
       } catch (err) {
@@ -73,7 +86,7 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
       cancelled = true;
       clearTimeout(wakeTimer);
     };
-  }, []);
+  }, [getAccessToken]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -98,7 +111,7 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
               DocuLens
             </span>
             <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-              Phase 1 Ready
+              {readyDocCount} indexed {readyDocCount === 1 ? 'doc' : 'docs'}
             </span>
           </div>
 
@@ -118,18 +131,14 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6">
         {/* Backend connection + Render cold-start status */}
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <section className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">
-                API &amp; Row Level Security Status
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Verifies Express Bearer JWT auth and per-request RLS Postgres access.
-              </p>
-            </div>
+            <p className="text-xs text-slate-600">
+              Tenant-isolated RAG workspace (Row Level Security + private
+              storage)
+            </p>
 
             {backendStatus.state === 'checking' && (
               <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">
@@ -143,7 +152,7 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
             )}
             {backendStatus.state === 'ready' && (
               <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-800">
-                Connected &middot; {backendStatus.me.documentCount} active documents
+                API Connected
               </span>
             )}
             {backendStatus.state === 'error' && (
@@ -154,23 +163,16 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
           </div>
         </section>
 
-        {/* Workspace layout preview for upcoming phases */}
-        <div className="grid flex-1 gap-6 lg:grid-cols-3">
-          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-base font-semibold text-slate-900">
-              Your Documents
-            </h2>
-            <p className="mt-2 text-sm text-slate-600">
-              Private PDF library with version replacement, layout-aware table
-              extraction, and hard deletion.
-            </p>
-            <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-500">
-              PDF upload &amp; background ingestion arrive in Phase 3 after
-              Phase 2 feasibility checks.
-            </div>
-          </section>
+        {/* Main 2-column workspace */}
+        <div className="grid flex-1 gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-5">
+            <DocumentLibrary
+              getAccessToken={getAccessToken}
+              onDocumentsChange={handleDocumentsChange}
+            />
+          </div>
 
-          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
+          <section className="flex flex-col rounded-xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-7">
             <h2 className="text-base font-semibold text-slate-900">
               Grounded Document Chat
             </h2>
@@ -179,9 +181,20 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
               document title, version, page range, and a server-verified
               verbatim quote—or abstains when evidence is missing.
             </p>
-            <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-500">
-              Hybrid search (pgvector + FTS + RRF) and verified-citation chat
-              arrive in Phase 4.
+            <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-xs text-slate-600">
+              {readyDocCount > 0 ? (
+                <>
+                  <strong>{readyDocCount}</strong> ready{' '}
+                  {readyDocCount === 1 ? 'document is' : 'documents are'} indexed
+                  and chunked in pgvector + full-text search. Hybrid RAG chat
+                  arrives in Phase 4.
+                </>
+              ) : (
+                <>
+                  Upload a PDF on the left to test extraction, table chunking,
+                  and embeddings. Hybrid RAG chat arrives in Phase 4.
+                </>
+              )}
             </div>
           </section>
         </div>

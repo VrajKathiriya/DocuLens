@@ -14,6 +14,31 @@ export interface MeResponse {
   documentCount: number;
 }
 
+export type UiDocumentStatus = 'processing' | 'ready' | 'failed';
+
+export interface DocumentVersionDto {
+  id: string;
+  versionNo: number;
+  status: UiDocumentStatus;
+  rawStatus: 'processing' | 'active' | 'superseded' | 'failed';
+  pageCount: number | null;
+  fileSizeBytes: number;
+  fileHash: string;
+  error: string | null;
+  createdAt: string;
+}
+
+export interface DocumentSummaryDto {
+  id: string;
+  title: string;
+  currentVersionId: string | null;
+  status: UiDocumentStatus;
+  activeVersion: DocumentVersionDto | null;
+  latestVersion: DocumentVersionDto | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export function getApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
   return (configured && configured.replace(/\/+$/, '')) || 'http://localhost:4000';
@@ -60,4 +85,56 @@ export async function fetchBackendMe(accessToken: string): Promise<MeResponse> {
     throw new Error(payload.error || `Backend request failed (${res.status})`);
   }
   return payload;
+}
+
+/**
+ * Lists the signed-in user's documents and version statuses.
+ */
+export async function fetchDocuments(
+  accessToken: string
+): Promise<DocumentSummaryDto[]> {
+  const res = await fetch(`${getApiBaseUrl()}/api/documents`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    cache: 'no-store',
+  });
+
+  const payload = (await res.json()) as {
+    documents?: DocumentSummaryDto[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(payload.error || `Failed to load documents (${res.status})`);
+  }
+  return payload.documents ?? [];
+}
+
+/**
+ * Uploads a PDF to Express for private storage and background RAG ingestion.
+ */
+export async function uploadDocument(
+  accessToken: string,
+  file: File
+): Promise<DocumentSummaryDto> {
+  const form = new FormData();
+  form.append('file', file);
+
+  const res = await fetch(`${getApiBaseUrl()}/api/documents`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: form,
+  });
+
+  const payload = (await res.json()) as {
+    document?: DocumentSummaryDto;
+    error?: string;
+  };
+  if (!res.ok || !payload.document) {
+    throw new Error(payload.error || `Upload failed (${res.status})`);
+  }
+  return payload.document;
 }

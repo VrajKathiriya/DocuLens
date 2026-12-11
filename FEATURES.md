@@ -22,13 +22,13 @@ Legend:
 - ✅ Groq (`openai/gpt-oss-120b`) and Cloudflare Workers AI fallback quality, rate-limit, and TPM verification (`900–1049` tokens/query)
 
 ## Phase 3 — Document Upload, Validation & Ingestion
-- 🟡 File upload endpoint (`POST /api/documents`) validating PDF magic bytes, encryption/corruption, 20 MB size limit, 300-page cap, and 20-document / chunk caps per user
-- 🟡 Private Supabase Storage upload under `<user_id>/<document_id>/<version_id>.pdf`
-- 🟡 Background in-process ingestion queue backed by DB status (`processing`, `active`/`ready`, `failed`) + startup recovery marking interrupted jobs `failed`
-- 🟡 Client status polling & readable failure reasons (including scanned/image-only PDF detection with no text layer)
-- 🟡 Layout-aware PDF text & table reconstruction (page numbers preserved, tables rebuilt as markdown with repeated headers on split rows)
-- 🟡 Structure-aware chunking (headings, paragraphs, tables; size cap + overlap; never splitting table rows)
-- 🟡 Local server-side `bge-small-en-v1.5` (384-d) embeddings with Cloudflare Workers AI fallback
+- ✅ File upload endpoint (`POST /api/documents`) validating PDF magic bytes, encryption/corruption, 20 MB size limit, 300-page cap, and 20-document / chunk caps per user
+- ✅ Private Supabase Storage upload under `<user_id>/<document_id>/<version_id>.pdf`
+- ✅ Background in-process ingestion queue backed by DB status (`processing`, `active`/`ready`, `failed`) + startup recovery marking interrupted jobs `failed`
+- ✅ Client status polling & readable failure reasons (including scanned/image-only PDF detection with no text layer)
+- ✅ Layout-aware PDF text & table reconstruction (page numbers preserved, tables rebuilt as markdown with repeated headers on split rows)
+- ✅ Structure-aware chunking (headings, paragraphs, tables; size cap + overlap; never splitting table rows)
+- ✅ Local server-side `bge-small-en-v1.5` (384-d) embeddings with Cloudflare Workers AI fallback
 
 ## Phase 4 — Hybrid Retrieval & Grounded Chat
 - 🟡 Hybrid retrieval combining vector cosine search (top 20) + Postgres FTS (top 20) via RRF, selecting top 4–6 chunks across active versions (all docs or single-doc filter)
