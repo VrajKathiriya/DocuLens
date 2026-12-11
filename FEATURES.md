@@ -41,11 +41,11 @@ Legend:
 - ✅ Conversation & message persistence with snapshot citations
 
 ## Phase 5 — Versioning, Hard Delete & Isolation Tests
-- 🟡 Duplicate filename prompt (replace as new version vs. keep as separate document) + SHA-256 `file_hash` identical re-upload detection
-- 🟡 Atomic version replacement (new version activates in one SQL transaction; failed replacement leaves old version active; old chunks/vectors/file purged)
-- 🟡 Hard delete with user confirmation removing Storage files, versions, chunks, embeddings, citing assistant turns + paired user messages
-- 🟡 Automated two-account isolation tests (User A cannot read, search, cite, or delete User B's data via any endpoint)
-- 🟡 Automated tests proving old version content and deleted document content cannot surface in search or chat
+- ✅ Duplicate filename prompt (replace as new version vs. keep as separate document) + SHA-256 `file_hash` identical re-upload detection
+- ✅ Atomic version replacement (new version activates in one SQL transaction; failed replacement leaves old version active; old chunks/vectors/file purged)
+- ✅ Hard delete with user confirmation removing Storage files, versions, chunks, embeddings, citing assistant turns + paired user messages
+- ✅ Automated two-account isolation tests (User A cannot read, search, cite, or delete User B's data via any endpoint)
+- ✅ Automated tests proving old version content and deleted document content cannot surface in search or chat
 
 ## Phase 6 — Polish, Reliability & Deployment
 - 🟡 Per-user rate limiting on upload and chat endpoints + friendly provider/rate-limit error messages
