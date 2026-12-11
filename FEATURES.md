@@ -48,14 +48,17 @@ Legend:
 - ✅ Automated tests proving old version content and deleted document content cannot surface in search or chat
 
 ## Phase 6 — Polish, Reliability & Deployment
-- 🟡 Per-user rate limiting on upload and chat endpoints + friendly provider/rate-limit error messages
-- 🟡 No document text, questions, or answers logged; no cross-user shared caches
-- 🟡 Render cold-start "waking up backend" indicator + daily keep-alive ping preventing Supabase 7-day pause
+- ✅ Per-user rate limiting on upload and chat endpoints (`RATE_LIMIT_UPLOAD_MAX=10`, `RATE_LIMIT_CHAT_MAX=12`) + friendly provider/rate-limit error messages
+- ✅ No document text, questions, or answers logged; no cross-user shared caches
+- ✅ Render cold-start "waking up backend" retry indicator + build-time model precache + daily GitHub Actions keep-alive ping preventing Supabase 7-day pause
 - 🟡 Public deployment on Vercel (frontend) + Render (backend) + Supabase verified as a fresh reviewer account
-- 🟡 One-command local run (`npm run dev`) verified
+- ✅ One-command local run (`npm run dev`) verified
 
 ## Phase 7 — Evaluation, Documentation & Submission
 - 🟡 ~20-question evaluation set covering plain text, table lookups, multi-page answers, unanswerable questions, and replaced versions + threshold calibration
 - 🟡 Comprehensive `README.md` (how to run, architecture, decisions/trade-offs, non-goals, biggest risks)
 - 🟡 Updated `AI_LOG.md` documenting AI mistakes caught and fixes
 - 🟡 Short demo video ending with the hardest-defended decision
+
+## Future / Optional Enhancements
+- 🟡 Manual conversation deletion (`DELETE /api/conversations/:id`) to clear remaining un-cited/abstained turns after deleting documents

@@ -1,0 +1,26 @@
+name: Keep Alive (Supabase & Render)
+
+on:
+  schedule:
+    # Daily ping at 08:00 UTC to keep free-tier Supabase from pausing after 7 days idle
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping deployed API health and Supabase DB check
+        env:
+          API_HEALTH_URL: ${{ secrets.API_HEALTH_URL }}
+        run: |
+          if [ -z "$API_HEALTH_URL" ]; then
+            echo "API_HEALTH_URL secret is not set yet; skipping keep-alive ping."
+            exit 0
+          fi
+
+          BASE_URL="${API_HEALTH_URL%/}"
+          echo "Pinging ${BASE_URL}?ping=db (allowing up to 75s for Render cold start)..."
+          RESPONSE=$(curl -fsS --max-time 75 --retry 2 --retry-delay 5 "${BASE_URL}?ping=db")
+          echo "$RESPONSE" | grep -q '"db":"ok"'
+          echo "Keep-alive ping succeeded."

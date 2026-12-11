@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: doculens-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm --workspace=apps/api run build && npm --workspace=apps/api run precache:model
+    startCommand: npm --workspace=apps/api run start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_LLM_MODEL
+        value: "@cf/meta/llama-3.1-8b-instruct"
+      - key: EMBEDDING_PROVIDER
+        value: local
+      - key: EMBEDDING_MODEL
+        value: Xenova/bge-small-en-v1.5
+      - key: CLOUDFLARE_EMBEDDING_MODEL
+        value: "@cf/baai/bge-small-en-v1.5"
+      - key: RETRIEVAL_TOP_K
+        value: "6"
+      - key: RETRIEVAL_MIN_VECTOR_SIM
+        value: "0.45"
+      - key: RETRIEVAL_MIN_FTS_RANK
+        value: "0.03"
