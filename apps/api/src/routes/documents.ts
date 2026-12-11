@@ -241,6 +241,77 @@ export function createDocumentsRouter(
     });
   });
 
+  router.get('/documents/:id/source', async (req: AuthenticatedRequest, res: Response) => {
+    const auth = req.auth;
+    if (!auth) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const idCheck = uuidSchema.safeParse(req.params.id);
+    if (!idCheck.success) {
+      res.status(400).json({ error: 'Invalid document ID.' });
+      return;
+    }
+
+    const pageStart = Number(req.query.pageStart ?? 1);
+    const pageEnd = Number(req.query.pageEnd ?? pageStart);
+    if (
+      !Number.isInteger(pageStart) ||
+      !Number.isInteger(pageEnd) ||
+      pageStart < 1 ||
+      pageEnd < pageStart
+    ) {
+      res.status(400).json({ error: 'Invalid page range.' });
+      return;
+    }
+
+    const { data: doc, error: docErr } = await auth.supabase
+      .from('documents')
+      .select('id, title, current_version_id')
+      .eq('id', idCheck.data)
+      .maybeSingle();
+
+    if (docErr) {
+      res.status(500).json({ error: 'Failed to load source document.' });
+      return;
+    }
+    if (!doc || !doc.current_version_id) {
+      res.status(404).json({ error: 'Active source document not found.' });
+      return;
+    }
+
+    const { data: chunks, error: chunksErr } = await auth.supabase
+      .from('chunks')
+      .select('id, chunk_index, kind, page_start, page_end, content')
+      .eq('document_id', doc.id)
+      .eq('version_id', doc.current_version_id)
+      .lte('page_start', pageEnd)
+      .gte('page_end', pageStart)
+      .order('chunk_index', { ascending: true });
+
+    if (chunksErr) {
+      res.status(500).json({ error: 'Failed to load source chunks.' });
+      return;
+    }
+
+    res.status(200).json({
+      documentId: doc.id,
+      documentTitle: doc.title,
+      versionId: doc.current_version_id,
+      pageStart,
+      pageEnd,
+      chunks: (chunks ?? []).map((c) => ({
+        id: c.id as string,
+        chunkIndex: c.chunk_index as number,
+        kind: c.kind as 'text' | 'table',
+        pageStart: c.page_start as number,
+        pageEnd: c.page_end as number,
+        content: c.content as string,
+      })),
+    });
+  });
+
   router.post(
     '/documents',
     handleUploadMiddleware,

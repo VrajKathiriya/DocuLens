@@ -1,9 +1,11 @@
 import cors, { type CorsOptions } from 'cors';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
+import type { ChatServiceDeps } from './chat/service.js';
 import type { AppConfig } from './config/env.js';
 import { IngestionQueue } from './ingestion/queue.js';
 import { createRequireAuth, type AuthVerifier } from './middleware/auth.js';
+import { createChatRouter } from './routes/chat.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createHealthRouter } from './routes/health.js';
 import { createMeRouter } from './routes/me.js';
@@ -12,6 +14,7 @@ export interface AppDependencies {
   config: AppConfig;
   authVerifier?: AuthVerifier;
   ingestionQueue?: IngestionQueue;
+  chatDeps?: ChatServiceDeps;
 }
 
 /**
@@ -21,6 +24,7 @@ export function createApp({
   config,
   authVerifier,
   ingestionQueue,
+  chatDeps,
 }: AppDependencies): Express {
   const app = express();
   const queue = ingestionQueue ?? new IngestionQueue(config);
@@ -54,6 +58,7 @@ export function createApp({
   const requireAuth = createRequireAuth(config, authVerifier);
   app.use('/api', requireAuth, createMeRouter());
   app.use('/api', requireAuth, createDocumentsRouter(config, queue));
+  app.use('/api', requireAuth, createChatRouter(config, chatDeps));
 
   // 404 fallback
   app.use((_req: Request, res: Response) => {
