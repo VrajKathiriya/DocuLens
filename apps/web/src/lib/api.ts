@@ -39,6 +39,67 @@ export interface DocumentSummaryDto {
   updatedAt: string;
 }
 
+export interface CitationDto {
+  id: string;
+  documentId: string | null;
+  documentTitle: string;
+  versionNo: number;
+  pageStart: number;
+  pageEnd: number;
+  quote: string;
+}
+
+export interface ChatMessageDto {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  citations: CitationDto[];
+}
+
+export interface ConversationSummaryDto {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConversationDetailDto extends ConversationSummaryDto {
+  messages: ChatMessageDto[];
+}
+
+export interface ChatTurnResult {
+  conversation: ConversationSummaryDto;
+  userMessage: ChatMessageDto;
+  assistantMessage: ChatMessageDto;
+  meta: {
+    abstained: boolean;
+    gatedBeforeLlm: boolean;
+    rewrittenQuery: string | null;
+    provider: 'groq' | 'cloudflare' | null;
+    fallbackUsed: boolean;
+    droppedCitationCount: number;
+  };
+}
+
+export interface SourceChunkDto {
+  id: string;
+  chunkIndex: number;
+  kind: 'text' | 'table';
+  pageStart: number;
+  pageEnd: number;
+  content: string;
+}
+
+export interface DocumentSourceResponse {
+  documentId: string;
+  documentTitle: string;
+  versionId: string;
+  pageStart: number;
+  pageEnd: number;
+  chunks: SourceChunkDto[];
+}
+
 export function getApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
   return (configured && configured.replace(/\/+$/, '')) || 'http://localhost:4000';
@@ -137,4 +198,99 @@ export async function uploadDocument(
     throw new Error(payload.error || `Upload failed (${res.status})`);
   }
   return payload.document;
+}
+
+/**
+ * Lists the signed-in user's saved conversations.
+ */
+export async function fetchConversations(
+  accessToken: string
+): Promise<ConversationSummaryDto[]> {
+  const res = await fetch(`${getApiBaseUrl()}/api/conversations`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+  });
+  const payload = (await res.json()) as {
+    conversations?: ConversationSummaryDto[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(payload.error || `Failed to load conversations (${res.status})`);
+  }
+  return payload.conversations ?? [];
+}
+
+/**
+ * Fetches one conversation's messages and persisted snapshot citations.
+ */
+export async function fetchConversationDetail(
+  accessToken: string,
+  conversationId: string
+): Promise<ConversationDetailDto> {
+  const res = await fetch(
+    `${getApiBaseUrl()}/api/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+    }
+  );
+  const payload = (await res.json()) as {
+    conversation?: ConversationDetailDto;
+    error?: string;
+  };
+  if (!res.ok || !payload.conversation) {
+    throw new Error(payload.error || `Failed to load conversation (${res.status})`);
+  }
+  return payload.conversation;
+}
+
+/**
+ * Sends a question to POST /api/chat and waits for the server-verified reply.
+ */
+export async function sendChatMessage(
+  accessToken: string,
+  params: {
+    question: string;
+    conversationId?: string;
+    documentId?: string;
+  }
+): Promise<ChatTurnResult> {
+  const res = await fetch(`${getApiBaseUrl()}/api/chat`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+
+  const payload = (await res.json()) as ChatTurnResult & { error?: string };
+  if (!res.ok) {
+    throw new Error(payload.error || `Chat request failed (${res.status})`);
+  }
+  return payload;
+}
+
+/**
+ * Fetches active-version chunks intersecting a citation's page range for source inspection.
+ */
+export async function fetchDocumentSource(
+  accessToken: string,
+  documentId: string,
+  pageStart: number,
+  pageEnd: number
+): Promise<DocumentSourceResponse> {
+  const url = `${getApiBaseUrl()}/api/documents/${encodeURIComponent(documentId)}/source?pageStart=${pageStart}&pageEnd=${pageEnd}`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+  });
+  const payload = (await res.json()) as DocumentSourceResponse & { error?: string };
+  if (!res.ok) {
+    throw new Error(payload.error || `Failed to load source chunks (${res.status})`);
+  }
+  return payload;
 }

@@ -9,6 +9,7 @@ import {
   type MeResponse,
 } from '@/lib/api';
 import { createBrowserSupabaseClient } from '@/lib/supabase/client';
+import { ChatWorkspace } from '@/components/ChatWorkspace';
 import { DocumentLibrary } from '@/components/DocumentLibrary';
 
 interface WorkspaceShellProps {
@@ -26,6 +27,7 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>({
     state: 'checking',
   });
+  const [documents, setDocuments] = useState<DocumentSummaryDto[]>([]);
   const [readyDocCount, setReadyDocCount] = useState<number>(0);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -39,6 +41,7 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
   }, []);
 
   const handleDocumentsChange = useCallback((docs: DocumentSummaryDto[]) => {
+    setDocuments(docs);
     setReadyDocCount(docs.filter((d) => Boolean(d.activeVersion)).length);
   }, []);
 
@@ -172,31 +175,12 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
             />
           </div>
 
-          <section className="flex flex-col rounded-xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-7">
-            <h2 className="text-base font-semibold text-slate-900">
-              Grounded Document Chat
-            </h2>
-            <p className="mt-2 text-sm text-slate-600">
-              Ask questions across all active documents. Every answer cites
-              document title, version, page range, and a server-verified
-              verbatim quote—or abstains when evidence is missing.
-            </p>
-            <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-xs text-slate-600">
-              {readyDocCount > 0 ? (
-                <>
-                  <strong>{readyDocCount}</strong> ready{' '}
-                  {readyDocCount === 1 ? 'document is' : 'documents are'} indexed
-                  and chunked in pgvector + full-text search. Hybrid RAG chat
-                  arrives in Phase 4.
-                </>
-              ) : (
-                <>
-                  Upload a PDF on the left to test extraction, table chunking,
-                  and embeddings. Hybrid RAG chat arrives in Phase 4.
-                </>
-              )}
-            </div>
-          </section>
+          <div className="lg:col-span-7">
+            <ChatWorkspace
+              documents={documents}
+              getAccessToken={getAccessToken}
+            />
+          </div>
         </div>
       </main>
     </div>

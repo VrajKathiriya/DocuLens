@@ -31,14 +31,14 @@ Legend:
 - ✅ Local server-side `bge-small-en-v1.5` (384-d) embeddings with Cloudflare Workers AI fallback
 
 ## Phase 4 — Hybrid Retrieval & Grounded Chat
-- 🟡 Hybrid retrieval combining vector cosine search (top 20) + Postgres FTS (top 20) via RRF, selecting top 4–6 chunks across active versions (all docs or single-doc filter)
-- 🟡 Raw relevance abstention gate (`"I couldn't find this in your documents."`) before LLM call, calibrated on evaluation set
-- 🟡 Follow-up question rewriting using last 2–3 turns when conversation history exists
-- 🟡 Prompt-injection defenses (clearly delimited untrusted data blocks, no LLM tools, safe markdown/plain-text rendering)
-- 🟡 Structured JSON answer generation (Groq primary + Cloudflare Workers AI automatic fallback on rate limits/errors)
-- 🟡 Server-side verbatim quote verification (normalized substring match against cited chunk; drops unsupported citations; abstains if zero valid citations)
-- 🟡 Citation UI showing document title, version number, page range, and verbatim quote (with click-to-inspect source)
-- 🟡 Conversation & message persistence with snapshot citations
+- ✅ Hybrid retrieval combining vector cosine search (top 20) + Postgres FTS (top 20) via RRF, selecting top 4–6 chunks across active versions (all docs or single-doc filter)
+- ✅ Raw relevance abstention gate (`"I couldn't find this in your documents."`) before LLM call (initial `0.55` threshold calibrated on demo PDFs; full 20-question eval check in Phase 7)
+- ✅ Follow-up question rewriting using last 2–3 turns when conversation history exists
+- ✅ Prompt-injection defenses (clearly delimited untrusted data blocks, no LLM tools, safe React plain-text rendering)
+- ✅ Structured JSON answer generation (Groq primary + Cloudflare Workers AI automatic fallback on rate limits/errors)
+- ✅ Server-side verbatim quote verification (normalized substring match against cited chunk; drops unsupported citations; abstains if zero valid citations)
+- ✅ Citation UI showing document title, version number, page range, and verbatim quote (with click-to-inspect source modal)
+- ✅ Conversation & message persistence with snapshot citations
 
 ## Phase 5 — Versioning, Hard Delete & Isolation Tests
 - 🟡 Duplicate filename prompt (replace as new version vs. keep as separate document) + SHA-256 `file_hash` identical re-upload detection
