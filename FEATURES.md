@@ -51,14 +51,14 @@ Legend:
 - ✅ Per-user rate limiting on upload and chat endpoints (`RATE_LIMIT_UPLOAD_MAX=10`, `RATE_LIMIT_CHAT_MAX=12`) + friendly provider/rate-limit error messages
 - ✅ No document text, questions, or answers logged; no cross-user shared caches
 - ✅ Render cold-start "waking up backend" retry indicator + build-time model precache + daily GitHub Actions keep-alive ping preventing Supabase 7-day pause
-- 🟡 Public deployment on Vercel (frontend) + Render (backend) + Supabase verified as a fresh reviewer account
+- ✅ Public deployment on Vercel (`https://docu-lens-orpin.vercel.app/`) + Render (`https://doculens-8l7q.onrender.com`) + Supabase verified end-to-end as fresh accounts
 - ✅ One-command local run (`npm run dev`) verified
 
 ## Phase 7 — Evaluation, Documentation & Submission
-- 🟡 ~20-question evaluation set covering plain text, table lookups, multi-page answers, unanswerable questions, and replaced versions + threshold calibration
-- 🟡 Comprehensive `README.md` (how to run, architecture, decisions/trade-offs, non-goals, biggest risks)
-- 🟡 Updated `AI_LOG.md` documenting AI mistakes caught and fixes
-- 🟡 Short demo video ending with the hardest-defended decision
+- ✅ 20-question evaluation set (`apps/api/eval/questions.json`, `apps/api/src/scripts/runEval.ts`) covering plain text, table lookups, multi-page answers, unanswerable questions, replaced versions, and prompt injection (`20/20` passed at `RETRIEVAL_MIN_VECTOR_SIM=0.45`)
+- ✅ Comprehensive `README.md` (how to run, architecture, decisions/trade-offs, non-goals, biggest risks)
+- ✅ Updated `AI_LOG.md` documenting 5 AI mistakes caught and fixes
+- 🟡 Short demo video ending with the hardest-defended decision (shot-list & closing script ready in `docs/demo-script.md`; record locally for submission)
 
 ## Future / Optional Enhancements
 - 🟡 Manual conversation deletion (`DELETE /api/conversations/:id`) to clear remaining un-cited/abstained turns after deleting documents
