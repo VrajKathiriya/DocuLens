@@ -47,6 +47,7 @@ export const ABSTAIN_MESSAGE = "I couldn't find this in your documents.";
 export function normalizeForQuoteMatch(text: string): string {
   return text
     .replace(/\\([|*_`\\])/g, '$1')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
     .replace(/\|/g, ' ')
     .replace(/(?:^|\s)-{3,}(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')

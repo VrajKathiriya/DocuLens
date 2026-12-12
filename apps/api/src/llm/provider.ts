@@ -50,7 +50,7 @@ SECURITY & GROUNDING RULES:
 4. Every claim must be backed by at least one verbatim substring quote copied directly from a provided chunk (you may copy prose or table cell text verbatim).
 5. Return ONLY a valid JSON object matching this exact schema:
 {
-  "answer": "concise factual answer based only on the excerpts",
+  "answer": "complete, concise factual answer addressing every part of the question using only the excerpts",
   "abstained": false,
   "citations": [
     {
