@@ -185,6 +185,12 @@ export function chunkExtractedBlocks(
     if (combinedLen <= maxChunkChars) {
       textBuffer = `${textBuffer}\n\n${content}`;
       textPageEnd = Math.max(textPageEnd, block.pageNumber);
+    } else if (textBuffer.trim().length <= 200) {
+      // Keep short headings/lead-ins attached to the following long text block
+      // rather than emitting tiny heading-only chunks.
+      textBuffer = `${textBuffer}\n\n${content}`;
+      textPageEnd = Math.max(textPageEnd, block.pageNumber);
+      flushTextBuffer();
     } else {
       flushTextBuffer();
       textBuffer = content;

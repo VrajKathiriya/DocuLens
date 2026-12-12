@@ -263,3 +263,51 @@ test('verifyGroundedReply matches quotes across markdown-escaped pipes', () => {
   assert.equal(verified.abstained, false);
   assert.equal(verified.citations.length, 1);
 });
+
+test('verifyGroundedReply verifies ellipsis-joined verbatim spans in order and rejects fabricated spans', () => {
+  const chunks = [
+    {
+      chunkId: 'c-1',
+      documentId: 'doc-1',
+      documentTitle: 'resume.pdf',
+      versionNo: 1,
+      pageStart: 1,
+      pageEnd: 1,
+      kind: 'text' as const,
+      content:
+        'Delivered features for Biziverse serving 45,000+ customers. Optimized frontend modules improving CRM page load speed from 10.9s to 3.6s.',
+    },
+  ];
+
+  const validEllipsis = verifyGroundedReply(
+    {
+      answer: 'Improved load speed from 10.9s to 3.6s for 45,000+ customers.',
+      abstained: false,
+      citations: [
+        {
+          chunk_id: 'c-1',
+          quote: 'serving 45,000+ customers... improving CRM page load speed from 10.9s to 3.6s',
+        },
+      ],
+    },
+    chunks
+  );
+  assert.equal(validEllipsis.abstained, false);
+  assert.equal(validEllipsis.citations.length, 1);
+
+  const fabricatedEllipsis = verifyGroundedReply(
+    {
+      answer: 'Fake claim',
+      abstained: false,
+      citations: [
+        {
+          chunk_id: 'c-1',
+          quote: 'serving 45,000+ customers... invented metric 99.9%',
+        },
+      ],
+    },
+    chunks
+  );
+  assert.equal(fabricatedEllipsis.abstained, true);
+  assert.equal(fabricatedEllipsis.citations.length, 0);
+});

@@ -60,9 +60,31 @@ export function normalizeForQuoteMatch(text: string): string {
  * normalization) inside the cited chunk content.
  */
 export function quoteExistsInChunk(quote: string, chunkContent: string): boolean {
+  const normChunk = normalizeForQuoteMatch(chunkContent);
+
+  // If the model still joins two spans with "..." or "…", verify each contiguous
+  // segment appears verbatim in forward order inside the cited chunk.
+  if (/(?:\.\.\.|…)/.test(quote)) {
+    const parts = quote
+      .split(/(?:\.\.\.|…)/)
+      .map((part) => normalizeForQuoteMatch(part))
+      .filter((part) => part.length > 0);
+
+    if (parts.length === 0 || parts.some((p) => p.length < 6)) {
+      return false;
+    }
+
+    let cursor = 0;
+    for (const part of parts) {
+      const idx = normChunk.indexOf(part, cursor);
+      if (idx === -1) return false;
+      cursor = idx + part.length;
+    }
+    return true;
+  }
+
   const normQuote = normalizeForQuoteMatch(quote);
   if (normQuote.length < 4) return false;
-  const normChunk = normalizeForQuoteMatch(chunkContent);
   return normChunk.includes(normQuote);
 }
 
