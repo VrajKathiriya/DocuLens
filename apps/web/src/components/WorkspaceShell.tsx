@@ -97,16 +97,23 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
   }, [getAccessToken, retrySeq]);
 
   async function handleSignOut() {
+    if (signingOut) return;
     setSigningOut(true);
+    let navigating = false;
     try {
       const supabase = createBrowserSupabaseClient();
       if (supabase) {
         await supabase.auth.signOut();
       }
-      router.push('/login');
+      navigating = true;
+      router.replace('/login');
       router.refresh();
-    } finally {
+    } catch {
       setSigningOut(false);
+    } finally {
+      if (!navigating) {
+        setSigningOut(false);
+      }
     }
   }
 
@@ -131,8 +138,15 @@ export function WorkspaceShell({ userEmail }: WorkspaceShellProps) {
               type="button"
               onClick={handleSignOut}
               disabled={signingOut}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              aria-busy={signingOut}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
+              {signingOut && (
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-400/40 border-t-slate-700"
+                />
+              )}
               {signingOut ? 'Signing out...' : 'Sign out'}
             </button>
           </div>

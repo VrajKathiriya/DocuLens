@@ -34,6 +34,7 @@ export function AuthForm({ mode, supabaseReady }: AuthFormProps) {
     }
 
     setLoading(true);
+    let navigating = false;
     try {
       if (isSignup) {
         const { data, error: signUpError } = await supabase.auth.signUp({
@@ -48,7 +49,8 @@ export function AuthForm({ mode, supabaseReady }: AuthFormProps) {
           return;
         }
         if (data.session) {
-          router.push('/');
+          navigating = true;
+          router.replace('/');
           router.refresh();
           return;
         }
@@ -64,11 +66,16 @@ export function AuthForm({ mode, supabaseReady }: AuthFormProps) {
           setError(signInError.message);
           return;
         }
-        router.push('/');
+        navigating = true;
+        router.replace('/');
         router.refresh();
       }
+    } catch {
+      setError('Authentication failed. Please try again.');
     } finally {
-      setLoading(false);
+      if (!navigating) {
+        setLoading(false);
+      }
     }
   }
 
@@ -126,6 +133,7 @@ export function AuthForm({ mode, supabaseReady }: AuthFormProps) {
               type="email"
               autoComplete="email"
               required
+              disabled={loading}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
@@ -147,6 +155,7 @@ export function AuthForm({ mode, supabaseReady }: AuthFormProps) {
               autoComplete={isSignup ? 'new-password' : 'current-password'}
               required
               minLength={6}
+              disabled={loading}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="At least 6 characters"
@@ -157,8 +166,15 @@ export function AuthForm({ mode, supabaseReady }: AuthFormProps) {
           <button
             type="submit"
             disabled={loading || !supabaseReady}
-            className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            aria-busy={loading}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
+            {loading && (
+              <span
+                aria-hidden="true"
+                className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+              />
+            )}
             {loading
               ? isSignup
                 ? 'Creating account...'
